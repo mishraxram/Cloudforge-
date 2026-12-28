@@ -44,18 +44,32 @@ def _load_file(config_dir: Path | None = None) -> dict:
         return {}
 
 
+def _keyring_module():
+    """The optional `keyring` dependency, or None when not installed."""
+    try:
+        import keyring
+        return keyring
+    except ModuleNotFoundError:
+        return None
+
+
 def get_secret(name: str, config_dir: Path | None = None) -> str | None:
     """Environment wins, then keyring, then the 0600 file (with warning)."""
     if os.environ.get(name):
         return os.environ[name]
-    try:
-        import keyring  # optional dependency
-
-        value = keyring.get_password("cloudai-launcher", name)
-        if value:
-            return value
-    except Exception:
-        pass
+    keyring = _keyring_module()
+    if keyring is not None:
+        try:
+            value = keyring.get_password("cloudai-launcher", name)
+            if value:
+                return value
+        except Exception as exc:
+            # Audit P2-3: a missing optional dependency stays silent, but a
+            # backend FAILURE must surface -- silently falling back to the
+            # plaintext file used to hide real breakage.
+            print(f"warning: OS keyring backend failed for {name!r} "
+                  f"({exc.__class__.__name__}: {exc}); trying the plaintext "
+                  "0600 file instead", flush=True)
     value = _load_file(config_dir).get(name)
     if value:
         print(
@@ -83,13 +97,17 @@ def get_inference_token(config_dir: Path | None = None) -> str | None:
 
 def set_secret(name: str, value: str, config_dir: Path | None = None) -> str:
     """Store via keyring if available, else the 0600 file. Returns backend."""
-    try:
-        import keyring  # optional dependency
-
-        keyring.set_password("cloudai-launcher", name, value)
-        return "keyring"
-    except Exception:
-        pass
+    keyring = _keyring_module()
+    if keyring is not None:
+        try:
+            keyring.set_password("cloudai-launcher", name, value)
+            return "keyring"
+        except Exception as exc:
+            # Audit P2-3: backend failures are surfaced, not silently
+            # converted into a plaintext write.
+            print(f"warning: OS keyring backend failed for {name!r} "
+                  f"({exc.__class__.__name__}: {exc}); storing in the "
+                  "plaintext 0600 file instead", flush=True)
     directory = config_dir or default_config_dir()
     directory.mkdir(parents=True, exist_ok=True)
     data = _load_file(directory)
@@ -105,13 +123,15 @@ def set_secret(name: str, value: str, config_dir: Path | None = None) -> str:
 
 def delete_secret(name: str, config_dir: Path | None = None) -> bool:
     removed = False
-    try:
-        import keyring  # optional dependency
-
-        keyring.delete_password("cloudai-launcher", name)
-        removed = True
-    except Exception:
-        pass
+    keyring = _keyring_module()
+    if keyring is not None:
+        try:
+            keyring.delete_password("cloudai-launcher", name)
+            removed = True
+        except Exception as exc:
+            print(f"warning: OS keyring backend failed for {name!r} "
+                  f"({exc.__class__.__name__}: {exc}); only the plaintext "
+                  "0600 file entry can be removed", flush=True)
     data = _load_file(config_dir)
     if name in data:
         del data[name]

@@ -7,6 +7,8 @@ All notable changes are documented here. Format follows
 ## [Unreleased]
 
 ### Added
+- **M0 milestone (2026-12-28): Suite green.** Fixed SSH harness keyscan parsing (P2-1) so all 23 real-SSH tests run on OpenSSH 10.x instead of silently skipping; declared `click` in packaging extras so the bare non-TTY `cloudforge` help path works under typer 0.30 (P1-1 regression covered).
+- **M1 milestone (2026-12-28): Injection-safe remote surface.** Model ids validated against a strict grammar before any remote command is built (`InvalidModelId`); remote destination paths validated with `_safe_remote_path` (`UnsafeRemoteInput`) — shell metacharacters rejected outright so `~` expansion keeps working; keyring backend failures now surface loudly instead of silently falling back to plaintext storage (P2-3); `examples/demo-opencode.json` updated to the V2 schema the adapter writes (P2-4). Full suite: **296 passed, 0 failed**.
 - Senior engineering audit (2026-12-28): `docs/SENIOR_ENGINEERING_AUDIT.md`,
   `docs/IMPLEMENTATION_ROADMAP.md`, `docs/REQUIREMENT_TRACEABILITY.md`.
   Registered known issues with evidence: bare non-TTY `cloudforge` crashes

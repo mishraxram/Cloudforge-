@@ -25,8 +25,27 @@ Summary of the research (2026-12-28, RESEARCH.md):
 """
 from __future__ import annotations
 
+import re
+import shlex
+
+from ..errors import UnsafeRemoteInput
 from ..models_registry import ModelInfo
 from .base import EngineInfo, InferenceEngine
+
+#: Remote destination paths keep `~` expansion working by rejecting shell
+#: metacharacters outright instead of quoting (quoted `~` would no longer
+#: expand on the remote). Segments must be metacharacter-free; `..` is
+#: refused to keep the destination inside the chosen root (audit P2-2).
+_REMOTE_PATH_RE = re.compile(r"^[~A-Za-z0-9/][A-Za-z0-9._+@:/-]*$")
+
+
+def _safe_remote_path(path: str) -> str:
+    if not _REMOTE_PATH_RE.fullmatch(path) or ".." in path.split("/"):
+        raise UnsafeRemoteInput(
+            f"unsafe remote path {path!r}: use '~'/'~/name' or an absolute "
+            "path of letters, digits, '.', '_', '-', '+', '@', ':' or '/' "
+            "(no spaces or shell metacharacters)")
+    return path
 
 
 class OllamaEngine(InferenceEngine):
@@ -45,7 +64,7 @@ class OllamaEngine(InferenceEngine):
     )
 
     def remote_install_commands(self, model: ModelInfo) -> list[str]:
-        tag = model.ollama_tag or model.hf_id
+        tag = shlex.quote(model.ollama_tag or model.hf_id)
         return [
             "curl -fsSL https://ollama.com/install.sh | sh",
             f"ollama pull {tag}   # downloads to the REMOTE model store",
@@ -71,7 +90,7 @@ class OllamaEngine(InferenceEngine):
         return "ollama list"  # base_dir unused: ollama owns its store
 
     def remove_model_command(self, model_key: str, dest_dir: str | None = None) -> str:
-        return f"ollama rm {model_key}"
+        return f"ollama rm {shlex.quote(model_key)}"
 
     def model_key(self, model: ModelInfo) -> str:
         return model.ollama_tag or model.hf_id
@@ -79,8 +98,8 @@ class OllamaEngine(InferenceEngine):
     def download_command(self, model: ModelInfo, dest_dir: str | None = None) -> str:
         # OLLAMA_MODELS redirects the store (e.g. onto a persistent volume
         # mount) -- the weights still land on the REMOTE machine only.
-        prefix = f"OLLAMA_MODELS={dest_dir} " if dest_dir else ""
-        return f"{prefix}ollama pull {self.model_key(model)}"
+        prefix = f"OLLAMA_MODELS={_safe_remote_path(dest_dir)} " if dest_dir else ""
+        return f"{prefix}ollama pull {shlex.quote(self.model_key(model))}"
 
     def logs_command(self, lines: int = 100) -> str:
         return f"journalctl -u ollama --no-pager -n {lines} 2>/dev/null || journalctl --no-pager -n {lines}"
@@ -118,12 +137,12 @@ class VllmEngine(InferenceEngine):
             "python3 -m venv /opt/vllm 2>/dev/null || true",
             "/opt/vllm/bin/pip install --upgrade pip vllm",
             f"# model download (remote only): snapshot_download('{model.hf_id}') via huggingface-cli",
-            f"huggingface-cli download {model.hf_id}",
+            f"huggingface-cli download {shlex.quote(model.hf_id)}",
         ]
 
     def serve_command(self, model: ModelInfo, api_key_env: str = "CLOUDAI_API_KEY") -> str:
         return (
-            f"vllm serve {model.hf_id} --host 127.0.0.1 --port 8000 "
+            f"vllm serve {shlex.quote(model.hf_id)} --host 127.0.0.1 --port 8000 "
             f"--api-key ${api_key_env} "
             "--enable-auto-tool-choice "
             f"--tool-call-parser {self._parser(model)} "
@@ -137,18 +156,19 @@ class VllmEngine(InferenceEngine):
         return "pkill -f 'vllm serve' 2>/dev/null || true"
 
     def list_models_command(self, base_dir: str | None = None) -> str:
-        return f"ls -1 {base_dir or '~/cloudforge-models'} 2>/dev/null || true"
+        return (f"ls -1 {_safe_remote_path(base_dir or '~/cloudforge-models')} "
+                "2>/dev/null || true")
 
     def remove_model_command(self, model_key: str, dest_dir: str | None = None) -> str:
-        dest = dest_dir or "~/cloudforge-models"
-        return f"rm -rf {dest}/{model_key}"
+        dest = _safe_remote_path(dest_dir or "~/cloudforge-models")
+        return f"rm -rf {dest}/{shlex.quote(model_key)}"
 
     def download_command(self, model: ModelInfo, dest_dir: str | None = None) -> str:
-        dest = dest_dir or f"~/cloudforge-models/{model.model_id}"
-        return f"huggingface-cli download {model.hf_id} --local-dir {dest}"
+        dest = _safe_remote_path(dest_dir or f"~/cloudforge-models/{model.model_id}")
+        return f"huggingface-cli download {shlex.quote(model.hf_id)} --local-dir {dest}"
 
     def checksum_command(self, model: ModelInfo, dest_dir: str | None = None) -> str | None:
-        dest = dest_dir or f"~/cloudforge-models/{model.model_id}"
+        dest = _safe_remote_path(dest_dir or f"~/cloudforge-models/{model.model_id}")
         return f"find {dest} -name '*.safetensors' -print -quit | xargs -r sha256sum"
 
 
@@ -167,7 +187,7 @@ class LlamaCppEngine(InferenceEngine):
     )
 
     def remote_install_commands(self, model: ModelInfo) -> list[str]:
-        repo = model.gguf_hf_id or model.hf_id
+        repo = shlex.quote(model.gguf_hf_id or model.hf_id)
         return [
             "sudo apt-get update && sudo apt-get install -y git build-essential curl",
             "git clone https://github.com/ggml-org/llama.cpp ~/llama.cpp",
@@ -194,20 +214,21 @@ class LlamaCppEngine(InferenceEngine):
         return f"*{model.default_quant}*.gguf"
 
     def list_models_command(self, base_dir: str | None = None) -> str:
-        return f"ls -1 {base_dir or '~/cloudforge-models'} 2>/dev/null || true"
+        return (f"ls -1 {_safe_remote_path(base_dir or '~/cloudforge-models')} "
+                "2>/dev/null || true")
 
     def remove_model_command(self, model_key: str, dest_dir: str | None = None) -> str:
-        dest = dest_dir or "~/cloudforge-models"
-        return f"rm -rf {dest}/{model_key}"
+        dest = _safe_remote_path(dest_dir or "~/cloudforge-models")
+        return f"rm -rf {dest}/{shlex.quote(model_key)}"
 
     def download_command(self, model: ModelInfo, dest_dir: str | None = None) -> str:
-        repo = model.gguf_hf_id or model.hf_id
-        dest = dest_dir or f"~/cloudforge-models/{model.model_id}"
-        return (f'huggingface-cli download {repo} --local-dir {dest} '
+        repo = shlex.quote(model.gguf_hf_id or model.hf_id)
+        dest = _safe_remote_path(dest_dir or f"~/cloudforge-models/{model.model_id}")
+        return (f"huggingface-cli download {repo} --local-dir {dest} "
                 f'--include "{self._gguf_pattern(model)}"')
 
     def checksum_command(self, model: ModelInfo, dest_dir: str | None = None) -> str | None:
-        dest = dest_dir or f"~/cloudforge-models/{model.model_id}"
+        dest = _safe_remote_path(dest_dir or f"~/cloudforge-models/{model.model_id}")
         return f'sha256sum {dest}/{self._gguf_pattern(model)} 2>/dev/null | head -n 1'
 
 
@@ -227,12 +248,12 @@ class SglangEngine(InferenceEngine):
     def remote_install_commands(self, model: ModelInfo) -> list[str]:
         return [
             "pip install --user 'sglang[all]'",
-            f"huggingface-cli download {model.hf_id}",
+            f"huggingface-cli download {shlex.quote(model.hf_id)}",
         ]
 
     def serve_command(self, model: ModelInfo, api_key_env: str = "CLOUDAI_API_KEY") -> str:
         return (
-            f"python3 -m sglang.launch_server --model-path {model.hf_id} "
+            f"python3 -m sglang.launch_server --model-path {shlex.quote(model.hf_id)} "
             "--host 127.0.0.1 --port 30000 "
             f"--api-keys ${api_key_env} "
             "--tool-call-parser qwen25"  # adjust per model family card
@@ -245,18 +266,19 @@ class SglangEngine(InferenceEngine):
         return "pkill -f sglang.launch_server 2>/dev/null || true"
 
     def list_models_command(self, base_dir: str | None = None) -> str:
-        return f"ls -1 {base_dir or '~/cloudforge-models'} 2>/dev/null || true"
+        return (f"ls -1 {_safe_remote_path(base_dir or '~/cloudforge-models')} "
+                "2>/dev/null || true")
 
     def remove_model_command(self, model_key: str, dest_dir: str | None = None) -> str:
-        dest = dest_dir or "~/cloudforge-models"
-        return f"rm -rf {dest}/{model_key}"
+        dest = _safe_remote_path(dest_dir or "~/cloudforge-models")
+        return f"rm -rf {dest}/{shlex.quote(model_key)}"
 
     def download_command(self, model: ModelInfo, dest_dir: str | None = None) -> str:
-        dest = dest_dir or f"~/cloudforge-models/{model.model_id}"
-        return f"huggingface-cli download {model.hf_id} --local-dir {dest}"
+        dest = _safe_remote_path(dest_dir or f"~/cloudforge-models/{model.model_id}")
+        return f"huggingface-cli download {shlex.quote(model.hf_id)} --local-dir {dest}"
 
     def checksum_command(self, model: ModelInfo, dest_dir: str | None = None) -> str | None:
-        dest = dest_dir or f"~/cloudforge-models/{model.model_id}"
+        dest = _safe_remote_path(dest_dir or f"~/cloudforge-models/{model.model_id}")
         return f"find {dest} -name '*.safetensors' -print -quit | xargs -r sha256sum"
 
 
@@ -282,7 +304,7 @@ class LmStudioEngine(InferenceEngine):
         return [
             "curl -fsSL https://lmstudio.ai/install.sh | bash",
             "lms daemon up",
-            f"lms get {model.hf_id}   # downloads to the REMOTE machine",
+            f"lms get {shlex.quote(model.hf_id)}   # downloads to the REMOTE machine",
         ]
 
     def serve_command(self, model: ModelInfo, api_key_env: str = "CLOUDAI_API_KEY") -> str:
@@ -300,11 +322,11 @@ class LmStudioEngine(InferenceEngine):
     def remove_model_command(self, model_key: str, dest_dir: str | None = None) -> str:
         # llmster manages the files itself; `lms unload` removes the model
         # from memory/registry. Any on-disk cleanup is LM Studio's own.
-        return f"lms unload {model_key} 2>/dev/null || true"
+        return f"lms unload {shlex.quote(model_key)} 2>/dev/null || true"
 
     def download_command(self, model: ModelInfo, dest_dir: str | None = None) -> str:
         # dest_dir is ignored: llmster owns its model store on the remote.
-        return f"lms get {model.hf_id}   # downloads to the REMOTE machine"
+        return f"lms get {shlex.quote(model.hf_id)}   # downloads to the REMOTE machine"
 
 
 class MockEngine(InferenceEngine):

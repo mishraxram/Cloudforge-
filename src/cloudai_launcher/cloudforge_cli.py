@@ -790,11 +790,17 @@ def _home() -> None:
 
     app = build_app()
     if not _is_interactive():
-        from click import Context
+        # Help via the command object's public API only. Never import
+        # `click` directly: recent typer vendors click internally and no
+        # standalone `click` module is installed, which crashed bare
+        # non-TTY `cloudforge` (audit P1-1). `--help` + resilient_parsing
+        # satisfy the group's no-args check without exiting.
         from typer.main import get_command
 
         cmd = get_command(app)
-        typer.echo(cmd.get_help(Context(cmd, info_name="cloudforge")))
+        ctx = cmd.make_context(info_name="cloudforge", args=["--help"],
+                               resilient_parsing=True)
+        typer.echo(cmd.get_help(ctx))
         return
     typer.echo("CloudForge — cloud inference control plane")
     typer.echo("Running system checks (doctor), then the setup wizard...\n")

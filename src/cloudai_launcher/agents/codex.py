@@ -1,4 +1,4 @@
-r"""Muse adapter (PROTOCOL-GATED).
+r"""Codex CLI adapter (PROTOCOL-GATED).
 
 Modern Codex CLI is a Responses-API client: `wire_api = "chat"` was removed,
 so the endpoint MUST serve POST /v1/responses (check with
@@ -30,7 +30,7 @@ from .base import PROVIDER_ID, ENV_VAR, AgentResult, CodingAgent, backup, env_sn
 
 class CodexAgent(CodingAgent):
     name = "codex"
-    display_name = "Muse"
+    display_name = "Codex CLI"
     protocol = "responses"
     binary = "codex"
 

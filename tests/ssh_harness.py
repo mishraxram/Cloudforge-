@@ -156,19 +156,58 @@ class LocalSshd:
     # -- known_hosts -----------------------------------------------------------
     def seed_known_hosts(self, path: Path | None = None) -> Path:
         """Seed known_hosts from keyscan and VERIFY the fingerprint matches
-        the host key we generated (seeded trust, then strict checking)."""
+        the host key we generated (seeded trust, then strict checking).
+
+        Parses only key lines (skips # banner comments); fails loudly on
+        fingerprint mismatch instead of silently skipping tests.
+        """
         path = path or self.known_hosts
         scan = _run([shutil.which("ssh-keyscan"), "-p", str(self.port),
                      "-t", "ed25519", "127.0.0.1"])
         if scan.returncode != 0 or "ssh-ed25519" not in scan.stdout:
             raise RuntimeError(f"ssh-keyscan failed: {scan.stderr[-400:]}")
         path.write_text(scan.stdout, encoding="utf-8")
+
+        # Parse the key line: find the line containing "ssh-ed25519"
+        key_line = None
+        for line in scan.stdout.splitlines():
+            line = line.strip()
+            if line.startswith("#"):
+                continue  # skip banner comments
+            if "ssh-ed25519" in line:
+                key_line = line
+                break
+        if key_line is None:
+            raise RuntimeError(
+                f"ssh-keyscan output has no ssh-ed25519 key line: {scan.stdout}")
+
+        # Write just the key type + base64 data (no comment)
+        # keyscan output: [host]:port ssh-ed25519 AAAAC3Nza...
+        # or: ssh-ed25519 AAAAC3Nza... (older format)
+        parts = key_line.split()
+        if len(parts) < 2:
+            raise RuntimeError(
+                f"ssh-keyscan key line malformed: {key_line!r}")
+        # Find the key type and data: could be parts[1:3] or parts[0:2]
+        # depending on whether host:port prefix is present
+        if parts[0].startswith('[') or parts[0].replace('.', '').isdigit():
+            # Format: [host]:port ssh-ed25519 AAAA...
+            key_type, key_data = parts[1], parts[2]
+        else:
+            # Format: ssh-ed25519 AAAA... (no prefix)
+            key_type, key_data = parts[0], parts[1]
+        
         scanned_pub = self.root / "scanned.pub"
-        scanned_pub.write_text(
-            " ".join(scan.stdout.split()[1:3]) + "\n", encoding="utf-8")
-        assert _fingerprint(scanned_pub) == _fingerprint(
-            self.host_key.with_suffix(".pub")), \
-            "seeded known_hosts fingerprint != generated host key"
+        scanned_pub.write_text(f"{key_type} {key_data}\n", encoding="utf-8")
+
+        # Verify fingerprint match — fail loudly, don't silently skip
+        scanned_fp = _fingerprint(scanned_pub)
+        host_fp = _fingerprint(self.host_key.with_suffix(".pub"))
+        if scanned_fp != host_fp:
+            raise RuntimeError(
+                f"seeded known_hosts fingerprint mismatch:\n"
+                f"  scanned: {scanned_fp}\n"
+                f"  generated: {host_fp}")
         path.chmod(0o600)
         return path
 

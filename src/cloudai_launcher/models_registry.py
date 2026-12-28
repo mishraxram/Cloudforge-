@@ -17,11 +17,23 @@ and pin a revision for anything important.
 from __future__ import annotations
 
 import json
+import re
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
+from .errors import InvalidModelId
+
 GB = 1e9
+
+#: Conservative model-id grammar: Hugging Face `owner/name`, an optional
+#: ollama-style `:tag`, letters/digits/`.`/`_`/`-`/`/`/`:` only. Anything a
+#: remote shell could interpret (`; | $ & quotes spaces ..`) is rejected
+#: before any command is built (audit P2-2).
+_MODEL_ID_RE = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}"           # name (or owner)
+    r"(/[A-Za-z0-9][A-Za-z0-9._-]{0,80})?"       # optional /name
+    r"(:[A-Za-z0-9][A-Za-z0-9._-]{0,80})?")      # optional :tag
 
 
 @dataclass
@@ -244,11 +256,14 @@ def resolve_custom(hf_id: str) -> ModelInfo:
     estimated from the parameter count parsed from the repo name when
     possible; callers must surface the resulting uncertainty.
     """
+    if not _MODEL_ID_RE.fullmatch(hf_id):
+        raise InvalidModelId(
+            f"invalid model id {hf_id!r}: use a Hugging Face id like "
+            "'owner/name' (letters, digits, '.', '_' and '-'), optionally "
+            "with a ':tag'; shell metacharacters are never allowed")
     known = get_model(hf_id)
     if known:
         return known
-    import re
-
     match = re.search(r"(\d+(?:\.\d+)?)\s*[bB](?![a-zA-Z])", hf_id)
     params_b = float(match.group(1)) if match else 7.0
     estimated = params_b * 0.57  # ~Q4_K_M bytes/param in GB
