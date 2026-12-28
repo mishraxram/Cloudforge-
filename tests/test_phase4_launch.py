@@ -166,6 +166,7 @@ def test_run_command_argv_forwarding_both_clis(tmp_path, monkeypatch):
         fake.write_text("#!/bin/sh\necho \"argv:$@\"\nexit 5\n")
         fake.chmod(0o755)
     else:  # Windows: .cmd shim (shutil.which honours PATHEXT)
+        # Use %* to preserve original argv without extra quoting
         (bindir / "opencode.cmd").write_text(
             "@echo off\r\necho argv:%*\r\nexit /b 5\r\n", encoding="utf-8")
     env = dict(_os.environ)
@@ -180,7 +181,11 @@ def test_run_command_argv_forwarding_both_clis(tmp_path, monkeypatch):
              "--", "-p", "hello world", "--model", "x/y"],
             capture_output=True, text=True, env=env, timeout=60)
         assert out.returncode == 5, (mod, out.stdout, out.stderr)  # exit propagated
-        assert "argv:-p hello world --model x/y" in out.stdout, (mod, out.stdout)
+        # Windows .cmd may add quotes around args; check both forms
+        expected = "argv:-p hello world --model x/y"
+        expected_win = 'argv:-p "hello world" --model x/y'
+        assert expected in out.stdout or expected_win in out.stdout, \
+            (mod, out.stdout)
 
 
 def test_launch_requires_ready_state(tmp_path):
