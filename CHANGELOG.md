@@ -6,6 +6,23 @@ All notable changes are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- Brand identity: committed CloudForge logo (mark + light/dark wordmark
+  lockups in `assets/`), a 1280×640 GitHub social-preview image and a
+  wizard screenshot for the README hero, all generated reproducibly by
+  `scripts/brand_images.py` (see `assets/README.md` for usage + the
+  one-time social-preview upload steps).
+- Production hygiene: `.github/CODEOWNERS`, Dependabot (pip + GitHub
+  Actions, weekly), tag-triggered release workflow
+  (`.github/workflows/release.yml`: build sdist/wheel → smoke-test →
+  attach to a GitHub Release), and `.editorconfig`.
+
+### Changed
+
+- README hero redesigned (theme-aware logo, 5-badge row incl. live release
+  badge, wizard screenshot above the fold, contents list).
+
 ## [0.3.0] — 2026-12-28
 
 Interactive wizard UI overhaul (ADR-004): every setup step is now a themed

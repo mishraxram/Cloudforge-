@@ -1,17 +1,39 @@
 <div align="center">
 
-# ☁️ CloudForge — CloudAI Launcher
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg">
+  <img src="assets/logo-light.svg" alt="CloudForge — CloudAI Launcher logo" width="540">
+</picture>
 
 **Run powerful open-weight AI models on cloud GPUs. Drive them from coding agents on your laptop.**
 **The model lives in the cloud. Your laptop stays light.**
 
 [![CI](https://github.com/mishraxram/Cloudforge-/actions/workflows/ci.yml/badge.svg)](https://github.com/mishraxram/Cloudforge-/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/mishraxram/Cloudforge-?label=release)](https://github.com/mishraxram/Cloudforge-/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 [![Tests](https://img.shields.io/badge/tests-49%20passing-brightgreen.svg)](#testing)
-[![Status](https://img.shields.io/badge/status-MVP%200.3.0-orange.svg)](#implementation-status)
+
+[Quickstart](#quickstart) · [Interactive wizard](#the-wizard--a-designed-screen-for-every-step-) · [What's supported](#whats-supported) · [Commands](#commands) · [Testing](#testing) · [Documentation](#documentation)
+
+<img src="assets/wizard-demo.png" alt="CloudForge interactive terminal wizard: provider selection, cost estimate, model fit check, and a completed setup" width="860">
 
 </div>
+
+<details>
+<summary><strong>Contents</strong></summary>
+
+- [Why this exists](#why-this-exists)
+- [Quickstart](#quickstart) — install, wizard tour, mock demo, RunPod path
+- [What's supported](#whats-supported) — providers · engines · models · agents
+- [Commands](#commands)
+- [Testing](#testing)
+- [Safety model (non-negotiables)](#safety-model-non-negotiables)
+- [Documentation](#documentation)
+- [Contributing](#contributing) · [License](#license)
+
+</details>
 
 > **One command installs everything. One wizard walks you from cloud account → GPU machine →
 > model download → secured endpoint → configured coding agent.** Large models are
