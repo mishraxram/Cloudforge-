@@ -57,6 +57,33 @@ class OllamaEngine(InferenceEngine):
         return ("systemctl enable --now ollama  "
                 "# unit sets OLLAMA_HOST=127.0.0.1:11434 (localhost only)")
 
+    def version_command(self) -> str:
+        return "ollama --version"
+
+    def stop_command(self) -> str:
+        return "systemctl stop ollama 2>/dev/null || pkill -f 'ollama serve' 2>/dev/null || true"
+
+    def restart_command(self, model: ModelInfo, api_key_env: str = "CLOUDAI_API_KEY") -> str:
+        return "systemctl restart ollama 2>/dev/null || systemctl enable --now ollama"
+
+    def list_models_command(self, base_dir: str | None = None) -> str:
+        return "ollama list"  # base_dir unused: ollama owns its store
+
+    def remove_model_command(self, model_key: str, dest_dir: str | None = None) -> str:
+        return f"ollama rm {model_key}"
+
+    def model_key(self, model: ModelInfo) -> str:
+        return model.ollama_tag or model.hf_id
+
+    def download_command(self, model: ModelInfo, dest_dir: str | None = None) -> str:
+        # OLLAMA_MODELS redirects the store (e.g. onto a persistent volume
+        # mount) -- the weights still land on the REMOTE machine only.
+        prefix = f"OLLAMA_MODELS={dest_dir} " if dest_dir else ""
+        return f"{prefix}ollama pull {self.model_key(model)}"
+
+    def logs_command(self, lines: int = 100) -> str:
+        return f"journalctl -u ollama --no-pager -n {lines} 2>/dev/null || journalctl --no-pager -n {lines}"
+
 
 class VllmEngine(InferenceEngine):
     name = "vllm"
@@ -98,6 +125,27 @@ class VllmEngine(InferenceEngine):
             "--max-model-len 32768"
         )
 
+    def version_command(self) -> str:
+        return "vllm --version"
+
+    def stop_command(self) -> str:
+        return "pkill -f 'vllm serve' 2>/dev/null || true"
+
+    def list_models_command(self, base_dir: str | None = None) -> str:
+        return f"ls -1 {base_dir or '~/cloudforge-models'} 2>/dev/null || true"
+
+    def remove_model_command(self, model_key: str, dest_dir: str | None = None) -> str:
+        dest = dest_dir or "~/cloudforge-models"
+        return f"rm -rf {dest}/{model_key}"
+
+    def download_command(self, model: ModelInfo, dest_dir: str | None = None) -> str:
+        dest = dest_dir or f"~/cloudforge-models/{model.model_id}"
+        return f"huggingface-cli download {model.hf_id} --local-dir {dest}"
+
+    def checksum_command(self, model: ModelInfo, dest_dir: str | None = None) -> str | None:
+        dest = dest_dir or f"~/cloudforge-models/{model.model_id}"
+        return f"find {dest} -name '*.safetensors' -print -quit | xargs -r sha256sum"
+
 
 class LlamaCppEngine(InferenceEngine):
     name = "llama.cpp (llama-server)"
@@ -130,6 +178,32 @@ class LlamaCppEngine(InferenceEngine):
             "-c 32768" % api_key_env
         )
 
+    def version_command(self) -> str:
+        return "~/llama.cpp/build/bin/llama-server --version"
+
+    def stop_command(self) -> str:
+        return "pkill -f llama-server 2>/dev/null || true"
+
+    def _gguf_pattern(self, model: ModelInfo) -> str:
+        return f"*{model.default_quant}*.gguf"
+
+    def list_models_command(self, base_dir: str | None = None) -> str:
+        return f"ls -1 {base_dir or '~/cloudforge-models'} 2>/dev/null || true"
+
+    def remove_model_command(self, model_key: str, dest_dir: str | None = None) -> str:
+        dest = dest_dir or "~/cloudforge-models"
+        return f"rm -rf {dest}/{model_key}"
+
+    def download_command(self, model: ModelInfo, dest_dir: str | None = None) -> str:
+        repo = model.gguf_hf_id or model.hf_id
+        dest = dest_dir or f"~/cloudforge-models/{model.model_id}"
+        return (f'huggingface-cli download {repo} --local-dir {dest} '
+                f'--include "{self._gguf_pattern(model)}"')
+
+    def checksum_command(self, model: ModelInfo, dest_dir: str | None = None) -> str | None:
+        dest = dest_dir or f"~/cloudforge-models/{model.model_id}"
+        return f'sha256sum {dest}/{self._gguf_pattern(model)} 2>/dev/null | head -n 1'
+
 
 class SglangEngine(InferenceEngine):
     name = "sglang"
@@ -156,6 +230,27 @@ class SglangEngine(InferenceEngine):
             "--tool-call-parser qwen25"  # adjust per model family card
         )
 
+    def version_command(self) -> str:
+        return 'python3 -c "import sglang; print(sglang.__version__)"'
+
+    def stop_command(self) -> str:
+        return "pkill -f sglang.launch_server 2>/dev/null || true"
+
+    def list_models_command(self, base_dir: str | None = None) -> str:
+        return f"ls -1 {base_dir or '~/cloudforge-models'} 2>/dev/null || true"
+
+    def remove_model_command(self, model_key: str, dest_dir: str | None = None) -> str:
+        dest = dest_dir or "~/cloudforge-models"
+        return f"rm -rf {dest}/{model_key}"
+
+    def download_command(self, model: ModelInfo, dest_dir: str | None = None) -> str:
+        dest = dest_dir or f"~/cloudforge-models/{model.model_id}"
+        return f"huggingface-cli download {model.hf_id} --local-dir {dest}"
+
+    def checksum_command(self, model: ModelInfo, dest_dir: str | None = None) -> str | None:
+        dest = dest_dir or f"~/cloudforge-models/{model.model_id}"
+        return f"find {dest} -name '*.safetensors' -print -quit | xargs -r sha256sum"
+
 
 class LmStudioEngine(InferenceEngine):
     name = "lmstudio"
@@ -181,6 +276,24 @@ class LmStudioEngine(InferenceEngine):
 
     def serve_command(self, model: ModelInfo, api_key_env: str = "CLOUDAI_API_KEY") -> str:
         return "lms server start --port 1234  # binds 127.0.0.1 by default"
+
+    def version_command(self) -> str:
+        return "lms --version"
+
+    def stop_command(self) -> str:
+        return "lms server stop 2>/dev/null || true"
+
+    def list_models_command(self, base_dir: str | None = None) -> str:
+        return "lms ls"  # base_dir unused: llmster owns its store
+
+    def remove_model_command(self, model_key: str, dest_dir: str | None = None) -> str:
+        # llmster manages the files itself; `lms unload` removes the model
+        # from memory/registry. Any on-disk cleanup is LM Studio's own.
+        return f"lms unload {model_key} 2>/dev/null || true"
+
+    def download_command(self, model: ModelInfo, dest_dir: str | None = None) -> str:
+        # dest_dir is ignored: llmster owns its model store on the remote.
+        return f"lms get {model.hf_id}   # downloads to the REMOTE machine"
 
 
 class MockEngine(InferenceEngine):

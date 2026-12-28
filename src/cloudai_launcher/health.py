@@ -131,6 +131,61 @@ def probe_responses(base_url: str, model: str, api_key: str | None = None,
     return _probe("responses_api", call, secrets)
 
 
+# agent name -> the wire protocol it needs (kept separate on purpose:
+# chat-completions success says nothing about Responses/Anthropic)
+AGENT_PROTOCOLS = {
+    "opencode": "chat_completions", "aider": "chat_completions",
+    "continue": "chat_completions", "cline": "chat_completions",
+    "roo-code": "chat_completions", "codex": "responses",
+    "claude-code": "anthropic_messages",
+}
+
+
+def serving_report(base_url: str, model: str, api_key: str | None = None,
+                   tool_probe: bool = True, timeout: float = 30.0) -> dict:
+    """Full serving compatibility report with results KEPT SEPARATE.
+
+    - `checks`: models / chat / streaming / tool-calling (OpenAI Chat)
+    - `protocols`: responses_api / anthropic_messages_api, probed apart
+    - `agent_compatibility`: per-agent verdict derived from ITS protocol
+      only -- an endpoint that passes chat but fails Responses is
+      reported compatible with OpenCode and NOT with Codex. Nothing here
+      ever claims "every agent works".
+    `ok` means the core (discovery + chat) works; protocol results never
+    inflate it (and never silently shrink it either -- they are separate).
+    """
+    core = test_endpoint(base_url, model, api_key, tool_probe=tool_probe,
+                         timeout=timeout)
+    by_name = {c["name"]: c for c in core["checks"]}
+    secrets = [api_key] if api_key else []
+    protocols = {
+        "responses": probe_responses(base_url, model, api_key, timeout=timeout),
+        "anthropic_messages": probe_anthropic_messages(
+            base_url, model, api_key, timeout=timeout),
+    }
+
+    def _agent_ok(protocol: str) -> bool | None:
+        if protocol == "chat_completions":
+            chat = by_name.get("chat_completion")
+            return None if chat is None else bool(chat["ok"])
+        res = protocols["responses" if protocol == "responses"
+                        else "anthropic_messages"]
+        return bool(res["ok"])
+
+    return {
+        "base_url": normalize_base(base_url),
+        "model": model,
+        "ok": bool(by_name.get("models", {}).get("ok")
+                   and by_name.get("chat_completion", {}).get("ok")),
+        "checks": by_name,
+        "protocols": protocols,
+        "agent_compatibility": {name: _agent_ok(proto)
+                                for name, proto in AGENT_PROTOCOLS.items()},
+        "note": ("protocol results are separate: chat-completions success "
+                 "does not imply Responses/Anthropic support (or vice versa)"),
+    }
+
+
 def probe_anthropic_messages(base_url: str, model: str, api_key: str | None = None,
                              timeout: float = 30.0) -> dict:
     """Claude Code speaks Anthropic Messages to the bare ORIGIN (no /v1 in

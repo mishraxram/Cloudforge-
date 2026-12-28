@@ -75,6 +75,17 @@ class SetupRequest:
     # pretend a volume exists).
     persistent_storage_gb: float = 0.0
     storage_purpose: str = "model_weights"
+    # Remote lifecycle executor (SSHExecutor for real runs,
+    # SimulatedRemote for the labelled mock-first path). When set, the
+    # engine install -> resource validate -> model download -> verify ->
+    # start -> remote-health stages run through it after provisioning
+    # and BEFORE the endpoint probe; any failure stops dependents
+    # (state `failed`, agents never configured). None = legacy behaviour
+    # (bootstrap script generated; execution only via execute_remote).
+    remote_executor: object | None = None
+    # Remote directory for model weights (e.g. a persistent-volume mount
+    # such as /mnt/storage/models). "" = engine default store location.
+    remote_dest_dir: str = ""
     config_dir: Path | None = None
     output_dir: Path | None = None  # where remote-setup.sh is written
 
@@ -111,6 +122,79 @@ class SetupResult:
         self.state = state
         if detail:
             self.state_detail = detail
+
+
+def _run_remote_lifecycle(req: SetupRequest, engine, model, result: SetupResult) -> bool:
+    """Engine+model lifecycle through req.remote_executor.
+
+    Returns True when a stage failed (deployment state `failed`;
+    dependents must not run). Every stage records verified evidence;
+    simulated runs are labelled in both steps and plan.
+    """
+    from .engines.lifecycle import (engine_health, install_engine,
+                                    start_engine)
+    from .model_service import download_model, validate_resources, verify_model
+    from .remote import SimulatedRemote
+
+    executor = req.remote_executor
+    kind = "simulated-remote (MOCK)" if isinstance(executor, SimulatedRemote) else "ssh"
+    result.set_state("bootstrapping", f"remote lifecycle via {kind}")
+    result.plan["remote_lifecycle"] = {"executor": kind,
+                                       "dest_dir": req.remote_dest_dir or "(engine default)"}
+    label = " [SIMULATED]" if isinstance(executor, SimulatedRemote) else ""
+
+    def _fail(step: str, detail: str) -> bool:
+        result.set_state("failed", f"{step} failed: {detail}")
+        result.record(step, "failed", detail + label)
+        result.plan["remote_lifecycle"]["failed_stage"] = step
+        return True
+
+    inst = install_engine(engine, model, executor)
+    if not inst["ok"]:
+        return _fail("engine_install", inst["detail"])
+    result.record("engine_install", "ok",
+                  f"{engine.name} installed; verified version: "
+                  f"{inst['verified_version']}" + label)
+
+    resources = validate_resources(model, executor)
+    if resources["ok"] is False:
+        return _fail("model_resources", resources["checks"][0]["detail"])
+    result.record("model_resources",
+                  "ok" if resources["ok"] else "unknown",
+                  resources["checks"][0]["detail"]
+                  + f"; RAM={resources['resources']['ram_gb']} GB "
+                    f"GPU={resources['resources']['gpu_name']}" + label)
+
+    result.set_state("model_downloading", f"downloading {model.model_id} on remote")
+    dl = download_model(engine, model, executor,
+                        dest_dir=req.remote_dest_dir or None)
+    if not dl["ok"]:
+        return _fail("model_download", dl["detail"])
+    result.record("model_download", "ok",
+                  f"{dl['model_key']} downloaded ON REMOTE"
+                  + (f" (progress {dl['progress_percent']}%)"
+                     if dl["progress_percent"] is not None else "")
+                  + (f" dest={dl['dest']}" if dl.get("dest") else "") + label)
+
+    ver = verify_model(engine, model, executor,
+                       dest_dir=req.remote_dest_dir or None)
+    if not ver["ok"]:
+        return _fail("model_verify", ver["detail"])
+    result.record("model_verify", "ok", ver["detail"] + label)
+
+    result.set_state("engine_starting", f"starting {engine.name} on remote")
+    started = start_engine(engine, model, executor)
+    if not started["ok"]:
+        return _fail("engine_start", started["detail"])
+    result.record("engine_start", "ok", started["detail"] + label)
+
+    health = engine_health(engine, executor)
+    if not health["ok"]:
+        return _fail("engine_health", health["detail"])
+    result.record("engine_health", "ok", health["detail"] + label)
+    result.plan["remote_lifecycle"]["engine_version"] = inst["verified_version"]
+    result.plan["remote_lifecycle"]["model_checksum"] = ver["checksum"]
+    return False
 
 
 def _machine_for_spec(spec: InstanceSpec) -> MachineSpec:
@@ -424,7 +508,11 @@ def run_setup(req: SetupRequest) -> SetupResult:
     result.record("remote_bootstrap_script", "ok", f"wrote {script_path} (runs on the REMOTE machine)")
 
     bootstrap_failed = False
-    if req.execute_remote:
+    if req.remote_executor is not None and not req.dry_run:
+        # Service-level lifecycle (install/download/verify/start/health)
+        # supersedes the raw bootstrap-script execution path.
+        bootstrap_failed = _run_remote_lifecycle(req, engine, model, result)
+    elif req.execute_remote:
         if not req.ssh_host:
             raise CompatibilityError("execute_remote requires ssh_host")
         result.set_state("bootstrapping", f"ssh {req.ssh_user}@{req.ssh_host}")
@@ -443,6 +531,7 @@ def run_setup(req: SetupRequest) -> SetupResult:
         try:
             proc = subprocess.run(
                 ssh_argv, input=script, text=True, capture_output=True,
+                encoding="utf-8", errors="replace",
                 timeout=1800,
             )
             rc, out_tail = proc.returncode, ((proc.stdout or "") + (proc.stderr or ""))[-500:]
