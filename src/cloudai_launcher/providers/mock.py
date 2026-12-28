@@ -1,0 +1,149 @@
+"""Mock cloud provider: the offline test double for the whole workflow.
+
+State persists to <config_dir>/mock-state.json so `cloudai status/stop/
+delete` work across CLI invocations. Prices are ILLUSTRATIVE (roughly the
+RunPod catalog figures seen in RESEARCH.md) and are labelled mock everywhere
+they appear -- they are not quotes.
+"""
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from pathlib import Path
+
+from ..errors import ProviderError
+from .base import CloudProvider, Instance, InstanceSpec, Offer, ProviderInfo
+
+MOCK_OFFERS = [
+    # (gpu, vram, cpu, ram, illustrative $/hr)
+    ("NVIDIA GeForce RTX 4090", 24.0, 8, 32.0, 0.44),
+    ("NVIDIA L4", 24.0, 8, 32.0, 0.69),
+    ("NVIDIA A100 80GB", 80.0, 16, 64.0, 1.49),
+    ("none (CPU only)", 0.0, 4, 16.0, 0.05),
+]
+
+
+class MockProvider(CloudProvider):
+    name = "mock"
+    info = ProviderInfo(
+        name="mock",
+        display_name="Mock (local simulation, no cloud account)",
+        auth_summary="None needed -- simulates provisioning locally.",
+        free_summary="Free: nothing is created or billed.",
+        gpu_summary="Simulated RTX 4090 / L4 / A100 / CPU offers.",
+        automation="full (simulated)",
+    )
+
+    def __init__(self, config_dir: Path):
+        self.config_dir = Path(config_dir)
+        self.state_path = self.config_dir / "mock-state.json"
+
+    # -- persistence ---------------------------------------------------------
+    def _load(self) -> dict:
+        if self.state_path.is_file():
+            try:
+                return json.loads(self.state_path.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                return {}
+        return {}
+
+    def _save(self, state: dict) -> None:
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        self.state_path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+
+    # -- interface -----------------------------------------------------------
+    def auth_instructions(self) -> str:
+        return "Mock provider needs no authentication."
+
+    def is_authenticated(self) -> tuple[bool, str]:
+        return True, "mock provider (no credentials)"
+
+    def list_offers(self, min_vram_gb: float = 0.0,
+                    max_hourly_usd: float | None = None) -> list[Offer]:
+        offers = []
+        for gpu, vram, cpu, ram, price in MOCK_OFFERS:
+            if vram < min_vram_gb:
+                continue
+            if max_hourly_usd is not None and price > max_hourly_usd:
+                continue
+            offers.append(Offer(
+                spec=InstanceSpec(gpu_name=gpu, gpu_vram_gb=vram, cpu=cpu,
+                                  ram_gb=ram, disk_gb=100.0,
+                                  region="mock-datacenter", hourly_usd=price,
+                                  image="mock/ubuntu-24.04 (simulated)"),
+                provider=self.name,
+                offer_id=f"mock-offer-{gpu}",
+                notes="MOCK offer -- illustrative price, creates nothing.",
+            ))
+        return offers
+
+    def provision(self, spec: InstanceSpec, *, confirm_paid: bool = False,
+                  budget_cap_usd: float = 0.0,
+                  hours_per_day: float = 24.0) -> Instance:
+        # Mock "charges" are simulated, but we still exercise the same guard
+        # path as real adapters so tests prove the safety logic works.
+        price = spec.hourly_usd
+        if price == 0:
+            match = [o for o in self.list_offers() if o.spec.gpu_name == spec.gpu_name]
+            price = match[0].spec.hourly_usd if match else 0.44
+            spec = InstanceSpec(**{**spec.__dict__, "hourly_usd": price})
+        self.guard_paid(spec, confirm_paid, budget_cap_usd, hours_per_day=hours_per_day)
+        instance_id = f"mock-{uuid.uuid4().hex[:8]}"
+        record = {
+            "id": instance_id,
+            "provider": self.name,
+            "status": "running",
+            "host": "127.0.0.1",
+            "ssh_port": 22,
+            "ssh_user": "mock",
+            "hourly_usd": price,
+            "gpu_name": spec.gpu_name,
+            "gpu_vram_gb": spec.gpu_vram_gb,
+            "region": spec.region or "mock-datacenter",
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "raw": {"simulated": True},
+        }
+        state = self._load()
+        state["instances"] = state.get("instances", {})
+        state["instances"][instance_id] = record
+        self._save(state)
+        return Instance(**{k: record[k] for k in
+                           ("id", "provider", "status", "host", "ssh_port",
+                            "ssh_user", "hourly_usd", "gpu_name",
+                            "gpu_vram_gb", "region", "raw")})
+
+    def _get_record(self, instance_id: str) -> dict:
+        record = self._load().get("instances", {}).get(instance_id)
+        if not record:
+            raise ProviderError(f"mock instance {instance_id!r} not found in local state")
+        return record
+
+    def get_instance(self, instance_id: str) -> Instance:
+        r = self._get_record(instance_id)
+        return Instance(id=r["id"], provider=r["provider"], status=r["status"],
+                        host=r["host"], ssh_port=r["ssh_port"], ssh_user=r["ssh_user"],
+                        hourly_usd=r["hourly_usd"], gpu_name=r["gpu_name"],
+                        gpu_vram_gb=r["gpu_vram_gb"], region=r["region"], raw=r.get("raw", {}))
+
+    def start(self, instance_id: str) -> Instance:
+        state = self._load()
+        state["instances"][instance_id]["status"] = "running"
+        self._save(state)
+        return self.get_instance(instance_id)
+
+    def stop(self, instance_id: str) -> Instance:
+        state = self._load()
+        state["instances"][instance_id]["status"] = "stopped"
+        self._save(state)
+        return self.get_instance(instance_id)
+
+    def delete(self, instance_id: str, *, confirm: bool = False) -> None:
+        if not confirm:
+            raise ProviderError(
+                "delete requires confirm=True (this destroys the instance "
+                "and its disks). The CLI asks for explicit confirmation."
+            )
+        state = self._load()
+        state.get("instances", {}).pop(instance_id, None)
+        self._save(state)

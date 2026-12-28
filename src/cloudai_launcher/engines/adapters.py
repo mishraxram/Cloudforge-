@@ -1,0 +1,227 @@
+"""Concrete inference engines.
+
+Summary of the research (2026-12-28, RESEARCH.md):
+- Ollama: simplest headless path; GGUF; OpenAI-compatible /v1 subset +
+  Anthropic Messages route in recent versions. NO built-in authentication:
+  bind to 127.0.0.1 and reach it only via SSH tunnel or our authenticated
+  proxy. Never expose :11434 publicly (thousands of exposed instances were
+  found in 2026 leak scans, some still on old CVEs).
+- vLLM: production serving (PagedAttention, continuous batching); prefers
+  FP16/FP8/AWQ/GPTQ (GGUF supported via --quantization in recent builds);
+  --api-key built in; tool calling needs --enable-auto-tool-choice and the
+  model-specific --tool-call-parser.
+- llama.cpp (llama-server): broadest hardware incl. CPU-only; GGUF;
+  OpenAI + Anthropic compatible routes; --jinja enables tool calling;
+  --api-key supported.
+- SGLang: RadixAttention/prefix caching, strong for agentic prefix-heavy
+  workloads; FP8/AWQ/W4A8; --api-keys; tool parser flags per model family.
+- LM Studio: as of 0.4.x there IS a supported headless mode -- the `llmster`
+  daemon (`curl -fsSL https://lmstudio.ai/install.sh | bash`, then
+  `lms daemon up`, `lms get <model>`, `lms server start`). It is still the
+  least "server-native" option (JIT loading means /v1/models behaviour
+  depends on a toggle; models auto-unload when idle), so we ship it as
+  EXPERIMENTAL remote commands, not the default.
+- LocalAI: OpenAI-compatible, multi-backend; not in the MVP default path.
+"""
+from __future__ import annotations
+
+from ..models_registry import ModelInfo
+from .base import EngineInfo, InferenceEngine
+
+
+class OllamaEngine(InferenceEngine):
+    name = "ollama"
+    info = EngineInfo(
+        name="ollama", display_name="Ollama", headless_linux=True,
+        default_port=11434, model_formats="GGUF (via ollama pull)",
+        auth="NONE built in -- bind 127.0.0.1 + SSH tunnel / proxy only",
+        apis="OpenAI-compatible /v1 (subset) + native /api; recent versions "
+             "also serve Anthropic Messages",
+        notes="MVP default: one-command install, automatic GPU placement, "
+              "model downloads stay on the remote disk. INFO: Ollama also "
+              "offers cloud models run by Ollama itself -- this launcher "
+              "only ever pulls models onto YOUR remote machine.",
+    )
+
+    def remote_install_commands(self, model: ModelInfo) -> list[str]:
+        tag = model.ollama_tag or model.hf_id
+        return [
+            "curl -fsSL https://ollama.com/install.sh | sh",
+            f"ollama pull {tag}   # downloads to the REMOTE model store",
+            "ollama list",
+        ]
+
+    def serve_command(self, model: ModelInfo, api_key_env: str = "CLOUDAI_API_KEY") -> str:
+        # Ollama has no --api-key flag; the systemd unit in remote/ sets
+        # OLLAMA_HOST=127.0.0.1:11434. Auth is enforced by the tunnel/proxy.
+        return ("systemctl enable --now ollama  "
+                "# unit sets OLLAMA_HOST=127.0.0.1:11434 (localhost only)")
+
+
+class VllmEngine(InferenceEngine):
+    name = "vllm"
+    info = EngineInfo(
+        name="vllm", display_name="vLLM", headless_linux=True,
+        default_port=8000, model_formats="FP16/BF16, FP8, AWQ, GPTQ, INT8 "
+                                          "(GGUF in recent builds)",
+        auth="--api-key supported",
+        apis="OpenAI-compatible + Anthropic Messages + Responses in recent "
+             "versions",
+        notes="Best throughput under concurrency (PagedAttention). Tool "
+              "calls need --enable-auto-tool-choice --tool-call-parser "
+              "<family> (e.g. qwen3_coder for Qwen3-Coder).",
+    )
+
+    TOOL_PARSERS = {"qwen3-coder": "qwen3_coder", "qwen2.5-coder": "hermes",
+                    "devstral": "mistral", "gpt-oss": "openai"}
+
+    def _parser(self, model: ModelInfo) -> str:
+        for key, parser in self.TOOL_PARSERS.items():
+            if key in model.model_id:
+                return parser
+        return "hermes"
+
+    def remote_install_commands(self, model: ModelInfo) -> list[str]:
+        return [
+            "python3 -m venv /opt/vllm 2>/dev/null || true",
+            "/opt/vllm/bin/pip install --upgrade pip vllm",
+            f"# model download (remote only): snapshot_download('{model.hf_id}') via huggingface-cli",
+            f"huggingface-cli download {model.hf_id}",
+        ]
+
+    def serve_command(self, model: ModelInfo, api_key_env: str = "CLOUDAI_API_KEY") -> str:
+        return (
+            f"vllm serve {model.hf_id} --host 127.0.0.1 --port 8000 "
+            f"--api-key ${api_key_env} "
+            "--enable-auto-tool-choice "
+            f"--tool-call-parser {self._parser(model)} "
+            "--max-model-len 32768"
+        )
+
+
+class LlamaCppEngine(InferenceEngine):
+    name = "llama.cpp (llama-server)"
+    info = EngineInfo(
+        name="llama.cpp", display_name="llama.cpp / llama-server",
+        headless_linux=True, default_port=8080,
+        model_formats="GGUF",
+        auth="--api-key supported",
+        apis="OpenAI-compatible (/v1/chat/completions, /v1/responses) + "
+             "Anthropic Messages (/v1/messages)",
+        notes="Lightweight (~tens of MB), runs CPU-only too. Tool calling "
+              "needs --jinja. Great for free-tier ARM CPUs and odd GPUs.",
+    )
+
+    def remote_install_commands(self, model: ModelInfo) -> list[str]:
+        repo = model.gguf_hf_id or model.hf_id
+        return [
+            "sudo apt-get update && sudo apt-get install -y git build-essential curl",
+            "git clone https://github.com/ggml-org/llama.cpp ~/llama.cpp",
+            "cmake -B ~/llama.cpp/build -DGGUF_METAL=OFF -DCMAKE_BUILD_TYPE=Release ~/llama.cpp "
+            "&& cmake --build ~/llama.cpp/build --config Release -j",
+            f"huggingface-cli download {repo} --local-dir ~/models "
+            "# then set LLAMA_MODEL_PATH to the exact .gguf file for the chosen quant",
+        ]
+
+    def serve_command(self, model: ModelInfo, api_key_env: str = "CLOUDAI_API_KEY") -> str:
+        return (
+            "~/llama.cpp/build/bin/llama-server -m \"$LLAMA_MODEL_PATH\" "
+            "--host 127.0.0.1 --port 8080 --api-key $%s --jinja "
+            "-c 32768" % api_key_env
+        )
+
+
+class SglangEngine(InferenceEngine):
+    name = "sglang"
+    info = EngineInfo(
+        name="sglang", display_name="SGLang", headless_linux=True,
+        default_port=30000, model_formats="FP8, FP16/BF16, AWQ, W4A8",
+        auth="--api-keys supported",
+        apis="OpenAI-compatible /v1/*",
+        notes="RadixAttention prefix caching shines for agentic loops that "
+              "replay long prefixes. Smaller ecosystem/docs than vLLM.",
+    )
+
+    def remote_install_commands(self, model: ModelInfo) -> list[str]:
+        return [
+            "pip install --user 'sglang[all]'",
+            f"huggingface-cli download {model.hf_id}",
+        ]
+
+    def serve_command(self, model: ModelInfo, api_key_env: str = "CLOUDAI_API_KEY") -> str:
+        return (
+            f"python3 -m sglang.launch_server --model-path {model.hf_id} "
+            "--host 127.0.0.1 --port 30000 "
+            f"--api-keys ${api_key_env} "
+            "--tool-call-parser qwen25"  # adjust per model family card
+        )
+
+
+class LmStudioEngine(InferenceEngine):
+    name = "lmstudio"
+    info = EngineInfo(
+        name="lmstudio", display_name="LM Studio (llmster headless)",
+        headless_linux=True, default_port=1234,
+        model_formats="GGUF (and MLX on Apple silicon)",
+        auth="Permission keys / API token in server settings",
+        apis="OpenAI-compatible + Anthropic-compatible + native REST",
+        notes="EXPERIMENTAL for servers. llmster daemon: lms daemon up; "
+              "lms get <model>; lms server start. JIT loading ON makes "
+              "/v1/models list all downloaded models and auto-unload idle "
+              "models; OFF lists only loaded models. Do not --bind 0.0.0.0 "
+              "without enabling auth.",
+    )
+
+    def remote_install_commands(self, model: ModelInfo) -> list[str]:
+        return [
+            "curl -fsSL https://lmstudio.ai/install.sh | bash",
+            "lms daemon up",
+            f"lms get {model.hf_id}   # downloads to the REMOTE machine",
+        ]
+
+    def serve_command(self, model: ModelInfo, api_key_env: str = "CLOUDAI_API_KEY") -> str:
+        return "lms server start --port 1234  # binds 127.0.0.1 by default"
+
+
+class MockEngine(InferenceEngine):
+    name = "mock"
+    info = EngineInfo(
+        name="mock", display_name="Mock inference server (local test double)",
+        headless_linux=False, default_port=11435, model_formats="n/a",
+        auth="optional bearer token (for tests)",
+        apis="/v1/models, /v1/chat/completions, /v1/responses , /v1/messages (minimal)",
+        notes="Deterministic local fake used ONLY for offline tests/demos. "
+              "It is not a model. See cloudai_launcher/mock_server.py.",
+    )
+
+    def remote_install_commands(self, model: ModelInfo) -> list[str]:
+        return ["# mock engine: nothing to install; run `cloudai serve-mock` locally"]
+
+    def serve_command(self, model: ModelInfo, api_key_env: str = "CLOUDAI_API_KEY") -> str:
+        return "cloudai serve-mock --port 11435"
+
+
+ENGINES: dict[str, InferenceEngine] = {
+    "ollama": OllamaEngine(),
+    "vllm": VllmEngine(),
+    "llama.cpp": LlamaCppEngine(),
+    "sglang": SglangEngine(),
+    "lmstudio": LmStudioEngine(),
+    "mock": MockEngine(),
+}
+
+
+def get_engine(name: str) -> InferenceEngine:
+    key = name.lower()
+    if key not in ENGINES:
+        raise ValueError(
+            f"Unknown engine {name!r}. Choose one of: {', '.join(ENGINES)}"
+        )
+    return ENGINES[key]
+
+
+def recommend_engine(model: ModelInfo, has_gpu: bool = True) -> str:
+    for preferred in model.preferred_engines:
+        if preferred in ENGINES:
+            return preferred
+    return "ollama"

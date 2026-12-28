@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+*.egg-info/
+build/
+dist/
+# never commit local state or secrets
+secrets.json
+config.json
+mock-state.json
+*.cloudai-backup-*
