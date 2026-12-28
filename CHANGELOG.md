@@ -7,6 +7,15 @@ All notable changes are documented here. Format follows
 ## [Unreleased]
 
 ### Added
+- Provider-neutral persistent-storage abstraction (mock-backed; real adapters honestly unsupported): volumes survive compute deletion, delete requires explicit confirm. `init --persistent-storage-gb/--storage-purpose`.
+- Command groups both CLIs: `instances list/show`, `storage list/create/delete`, `connect status/test`, `costs estimate/usage`, `config show` (redacted), `logs` (redacted).
+
+### Changed
+- Credential migration: `CLOUDFORGE_API_KEY` preferred, legacy `ASTRA_CLOUD_API_KEY` honoured (dual-export snippets; new configs write preferred name).
+- Atomic `config.json` writes; bounded 429/5xx retries for provider reads only (creates never retried); provider error bodies redacted.
+- `run --dry-run`/`--print-env`: full guards + probe, redacted launch plan, executes nothing.
+
+### Added
 
 - Post-review fixes (commit `0eec511`): RunPod GPU/pod IDs URL-encoded in
   paths with exact identity validation; RunPod price revalidation on both

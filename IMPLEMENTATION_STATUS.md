@@ -61,6 +61,27 @@ showed ids not display names; Codex warning wording; Qwen3-Coder 24 GB
 fit claim corrected with KV math; provider budget guard now respects
 `--hours-per-day`; `--context`/`--local-port` exposed on `init`.
 
+## Storage abstraction + command groups (brief Phase 2/3)
+
+Provider-neutral `StorageVolume` surface on `CloudProvider` (purposes:
+model_weights / model_cache / workspace / checkpoints / logs). Mock
+implements persisted volumes (CRUD, attach/detach; volumes survive
+compute deletion, delete is confirm-gated and destroys data). Real
+adapters honestly report `persistent_storage=False` until implemented
+live. `init --persistent-storage-gb/--storage-purpose` creates+attaches
+where supported and records the step otherwise.
+
+Command groups on both CLIs, all mapped to real handlers: `instances
+list/show`, `storage list/create/delete`, `connect status/test`,
+`costs estimate/usage`, `config show` (redacted), `logs` (redacted).
+
+Hardening (brief Phase 1.9/1.5/1.7): `CLOUDFORGE_API_KEY` preferred with
+legacy `ASTRA_CLOUD_API_KEY` honoured (dual-export snippets, new configs
+write the preferred name); atomic `config.json` writes; bounded retry
+(429/5xx, reads only — creates never blind-retried) + provider error
+redaction; `run --dry-run/--print-env` (guards + probe, redacted plan,
+executes nothing). Suite: **190 passed**.
+
 ## Checklist vs spec sections
 
 ### §2 Research — ✅ (`RESEARCH.md`, checked 2026-12-28, sources inline)
