@@ -1,0 +1,107 @@
+{
+  "config": {
+    "provider": "mock",
+    "instance_id": "mock-c066a127",
+    "instance_host": "127.0.0.1",
+    "gpu_name": "NVIDIA GeForce RTX 4090",
+    "gpu_vram_gb": 24.0,
+    "engine": "mock",
+    "model_id": "qwen2.5-coder-7b-q4_k_m",
+    "endpoint": "http://127.0.0.1:11434/v1",
+    "agents": [
+      "opencode"
+    ],
+    "budget_cap_usd": 200.0,
+    "hourly_usd": 0.44,
+    "mock": true,
+    "updated_at": "2026-12-28T04:37:59Z"
+  },
+  "steps": [
+    {
+      "step": "provider_auth",
+      "status": "ok",
+      "detail": "Mock (local simulation, no cloud account): mock provider (no credentials)"
+    },
+    {
+      "step": "provider_offers",
+      "status": "ok",
+      "detail": "4 offer(s) discovered"
+    },
+    {
+      "step": "compatibility",
+      "status": "ok",
+      "detail": "OK: qwen2.5-coder-7b-q4_k_m (Q4_K_M, ctx=32768)"
+    },
+    {
+      "step": "provision",
+      "status": "ok",
+      "detail": "instance mock-c066a127 on 127.0.0.1 status=running"
+    },
+    {
+      "step": "remote_bootstrap_script",
+      "status": "ok",
+      "detail": "wrote /home/user/cloud-ai-launcher/examples/demo-generated/remote-setup.sh (runs on the REMOTE machine)"
+    },
+    {
+      "step": "endpoint",
+      "status": "ok",
+      "detail": "agent base URL http://127.0.0.1:11434/v1 (via SSH tunnel/proxy; engine stays on remote localhost)"
+    },
+    {
+      "step": "agent:opencode",
+      "status": "with-warnings",
+      "detail": "opencode binary not found on PATH. Install it, then run `cloudai agents test opencode`."
+    }
+  ],
+  "plan": {
+    "provider": {
+      "name": "mock",
+      "display_name": "Mock (local simulation, no cloud account)",
+      "auth_summary": "None needed -- simulates provisioning locally.",
+      "free_summary": "Free: nothing is created or billed.",
+      "gpu_summary": "Simulated RTX 4090 / L4 / A100 / CPU offers.",
+      "automation": "full (simulated)"
+    },
+    "model": "qwen2.5-coder-7b-q4_k_m",
+    "hf_id": "Qwen/Qwen2.5-Coder-7B-Instruct",
+    "engine": "mock",
+    "cost_estimate": {
+      "hourly_usd": 0.44,
+      "per_day_usd": 3.52,
+      "per_30_days_usd": 105.6,
+      "assumptions": "8.0 h/day x 30 days, plus $0.00/day storage. Stopped instances may still bill storage -- check your provider."
+    },
+    "budget_cap_usd": 200.0,
+    "compatibility": {
+      "ok": true,
+      "model_id": "qwen2.5-coder-7b-q4_k_m",
+      "quant": "Q4_K_M",
+      "context_tokens": 32768,
+      "required_memory_gb": 8.28,
+      "available_memory_gb": 24.0,
+      "required_disk_gb": 6.4,
+      "available_disk_gb": 100.0,
+      "reasons": [],
+      "warnings": []
+    },
+    "dry_run": false
+  },
+  "agents": [
+    {
+      "agent": "opencode",
+      "config_path": "/home/user/cloud-ai-launcher/examples/demo-opencode.json",
+      "backup_path": null,
+      "changed": true,
+      "detected_binary": null,
+      "instructions": [
+        "Export ASTRA_CLOUD_API_KEY in the shell that launches OpenCode (see env snippet; the token is NOT stored in this file).",
+        "Restart OpenCode completely, then run /models and select astra-cloud/qwen2.5-coder-7b-q4_k_m."
+      ],
+      "env_snippet": "# add to your shell profile / agent launch environment:\nexport ASTRA_CLOUD_API_KEY='your-local-proxy-or-engine-token'\n# endpoint: http://127.0.0.1:11434/v1   model: qwen2.5-coder-7b-q4_k_m",
+      "warnings": [
+        "opencode binary not found on PATH. Install it, then run `cloudai agents test opencode`."
+      ],
+      "protocol": "openai"
+    }
+  ]
+}

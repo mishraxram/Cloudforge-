@@ -1,0 +1,151 @@
+# Implementation status
+
+**Project:** CloudAI Launcher (implements `CLOUD_AI_INFRA_GPT6_ASTRA_MASTER_PROMPT.md`)
+**Last updated:** 2026-12-28 (Asia/Kolkata) · **Version:** 0.1.0 MVP
+**Environment used:** Python 3.13, Linux x86_64 sandbox. No cloud credentials,
+no GPU, no paid budget were provided — per spec, development proceeded in
+research + local/mocked mode. **No real cloud resource was created, no real
+model was downloaded, and no real coding-agent install was modified.**
+
+## How to read this file
+
+- ✅ Done + verified by an automated test or a recorded command below.
+- 🟡 Implemented against documented APIs, awaiting a real-account run.
+- 🔲 Not done / future work.
+- 🚧 Blocked on the user (exact unblocking action given).
+
+## Evidence (actually executed, 2026-12-28)
+
+| Check | Result |
+|---|---|
+| `python3 -m pytest tests -q` | **37 passed** (units: models/KV-math, budget guards, mock lifecycle persistence, agent merge/backup/secret hygiene, remote-script localhost invariants, tunnel argv validation; E2E: mock provider → mock engine → authenticated proxy → probes → agent config; CLI smoke tests) |
+| `cloudai serve-mock` + `test-endpoint --tool-probe --responses-probe --anthropic-probe` | all 6 probes **ok** against the mock server |
+| `cloudai init --provider mock --agent opencode --gpu 4090 --budget-cap 200 --yes-paid` | provisioned mock instance, wrote dashboard + remote script, merged OpenCode config (`examples/demo-opencode.json`, env-ref key only) |
+| `cloudai models check qwen3-coder-30b-a3b-q4_k_m --vram 24` | ✅ fits at 16K ctx (22.5 GB), ❌ correctly refuses at 32K ctx (24.1 GB incl. KV cache) |
+| `bash -n examples/remote-setup.ollama.sh` | syntax OK |
+| Budget guard demo | init with an undersized cap was refused with the estimated $/30d shown (guard works before any create call) |
+
+Bugs found *by* the tests/demo and fixed during development: engines list
+showed ids not display names; Codex warning wording; Qwen3-Coder 24 GB
+fit claim corrected with KV math; provider budget guard now respects
+`--hours-per-day`; `--context`/`--local-port` exposed on `init`.
+
+## Checklist vs spec sections
+
+### §2 Research — ✅ (`RESEARCH.md`, checked 2026-12-28, sources inline)
+- ✅ Providers compared incl. free/trial/GPU-quota truth table (GCP trial
+  GPU block, OCI Always-Free halved to 2 OCPU/12 GB & no GPU, AWS zero-quota
+  start, RunPod v2 API, Vast marketplace billing incl. stopped-storage).
+- ✅ Engines compared (Ollama/vLLM/llama.cpp/SGLang/LM Studio llmster
+  headless/LocalAI noted); LM Studio verified headless-capable but
+  experimental for servers.
+- ✅ Models compared (coding/reasoning/tool-calling/VRAM/KV/licence);
+  curated catalog of 8 + custom HF id support; GLM excluded with reason.
+- ✅ Agents researched incl. the Chat-vs-Responses-vs-Anthropic protocol
+  matrix and the `/v1` duplication failure mode.
+
+### §3 One-command cross-platform experience
+- ✅ `install.sh` / `install.ps1` / `install.command` → `scripts/bootstrap.py`
+  (venv install or run-from-source); also `pipx install .`.
+- ✅ Wizard steps 1–9 (`cloudai wizard`): welcome/doctor → provider →
+  official auth → machine+cost+explicit paid confirmation → remote env →
+  model (fit-checked) → secured server → agents (backups) → dashboard.
+  `b` goes back. *Interactive TTY rendering was exercised via unit-level
+  flow tests + CLI smoke tests, not a human TTY session — 🟡 polish pass.*
+- ✅ Step 6 model picker: catalog list, `--tag` filters, HF search
+  (`models search`), custom id, pre-download fit/disk check. Model files
+  download **only** inside the remote script.
+
+### §4 Architecture — ✅
+Local CLI/agents ↔ SSH tunnel or authenticated localhost proxy ↔ remote
+engine binding 127.0.0.1 only. No public raw ports; no raw SSH creds exposed.
+
+### §5 Cost — ✅ (mechanisms) / 🚧 (live prices need your account)
+Live price discovery (RunPod catalog, Vast search), estimates before
+provisioning, budget caps, paid confirmation, stop/delete lifecycle,
+stopped-storage warnings. Idle auto-shutdown: 🔲 (documented future work;
+manual stop/delete shipped).
+
+### §6 Security — ✅
+Env→keyring→0600-file credential resolution with warnings; redacted logs;
+TLS-by-transport (SSH/proxy patterns in `docs/SECURITY.md`); key-based SSH;
+no hardcoded creds; argv-only subprocess (tunnel); config backups; localhost
+invariants asserted in tests.
+
+### §7 Software architecture — ✅ modular package (see `docs/ARCHITECTURE.md`)
+CLI/wizard, provider adapters, provisioning flow, remote bootstrapper,
+engine adapters, model registry, compatibility, endpoint (tunnel+proxy),
+agent adapters, credentials, health, cost/lifecycle, config, doctor.
+
+### §8 Build the actual project — ✅ MVP, stages:
+1. ✅ Research → `RESEARCH.md`; architecture choices → ADRs 001–003.
+2. ✅ Mock provider + mock engine + full offline E2E (37 tests).
+3. 🟡 RunPod (v2 REST) + Vast.ai (REST) adapters — implemented vs official
+   docs; **not yet run against real accounts** (no keys/budget provided).
+4. 🟡 GCP/OCI/AWS guided adapters (auth detection + exact steps + quota
+   truth + generated bootstrap). Full auto-provisioning 🔲 (needs
+   per-account Terraform/CLI quota work — intentionally not faked).
+5. ✅ First engine fully scripted: Ollama remote install/pull/systemd
+   localhost unit + health check; vLLM/llama.cpp/SGLang/LM Studio command
+   generators + reference compose files.
+6. ✅ Agent integrations: OpenCode (merge), Aider (merge), Continue
+   (merge/snippet), Codex (Responses-gated merge), Claude Code
+   (Anthropic-gated, secret-safe default), Cline/Roo (guided).
+7. ✅ Docs: README, ARCHITECTURE, SUPPORTED_MATRIX, TROUBLESHOOTING,
+   SECURITY, ADRs, this status file.
+
+### §9 Testing
+- ✅ 37 automated tests (above), all offline. Mocked vs real clearly labelled.
+- 🔲 Real-OS matrix (Windows/macOS execution): installers are thin and
+  logic is OS-agnostic stdlib, but only Linux execution is verified here.
+- 🚧 Real cloud E2E (provision → remote install → model pull → inference →
+  real agent): blocked on user account/key/budget (below).
+
+### §10 Deliverables
+1 ✅ Source repo (this directory) · 2 ✅ one-command install · 3 ✅ wizard ·
+4 🟡 offical-auth workflows (RunPod/Vast env keys; hyperscaler CLI logins —
+never passwords in-app) · 5 🟡 automated provisioning (RunPod/Vast live-API;
+hyperscalers guided) · 6 ✅ remote engine install script · 7 ✅ model
+search/select · 8 ✅ cloud-side download (in remote script) · 9 ✅ secured
+endpoint pattern (tunnel/proxy) · 10 ✅ agent integration · 11 ✅ lifecycle ·
+12 ✅ cost estimator + guards · 13 ✅ diagnostics (`doctor`, probes) ·
+14 ✅ automated tests · 15 ✅ setup docs · 16 ✅ troubleshooting ·
+17 ✅ architecture docs/diagram · 18 ✅ supported matrix.
+
+### §12 Success criteria
+1 ✅ one command (Linux verified; Win/mac installers shipped, unexecuted) ·
+2 ✅ wizard · 3 ✅ provider select · 4 🟡 official auth (needs your login) ·
+5 🟡 provision (mock ✅ / real 🚧) · 6 ✅ remote install script ·
+7 ✅ model id entry · 8 ✅ cloud download path · 9 ✅ server verify (mock ✅) ·
+10 ✅ agent select · 11 ✅ agent auto-config (mock-verified) ·
+12 🟡 real agent-on-laptop + cloud inference (needs step 5 real) · 13 ✅ CLI manage.
+
+## Blockers — exact next actions for the owner (pick one)
+
+**Fastest real-cloud proof (RunPod):**
+1. Create account + scoped API key at runpod.io; `export RUNPOD_API_KEY=…`
+2. `cloudai offers runpod --min-vram 24` (verify live prices)
+3. `cloudai init --provider runpod --gpu 4090 --model qwen3-coder-30b-a3b-q4_k_m --context 16384 --engine ollama --agent opencode --budget-cap 150 --dry-run` (review)
+4. Same without `--dry-run`, plus `--yes-paid` (this spends money — your call)
+5. Run `examples/remote-setup.ollama.sh` on the pod (or `--ssh-host … --execute-remote` on re-run), tunnel, `test-endpoint`, launch OpenCode.
+
+**Cheapest real GPU (Vast.ai):** add prepaid credits + SSH public key +
+`VAST_API_KEY`, then `cloudai offers vast --min-vram 24` first (prices are
+host-set and move).
+
+**Free path:** OCI Always Free Arm VM (home region) + 7B Q4 CPU model —
+expect slow tokens; it smoke-tests the pipeline for $0. GCP/AWS need paid
+billing + GPU quota approval before any GPU exists (see RESEARCH.md).
+
+**Never needed:** passwords in chat, keys pasted into configs, or model
+files on your laptop.
+
+## Remaining work (prioritised)
+
+1. 🚧 Real-account E2E for RunPod + Vast (above) — the only unverified link.
+2. 🔲 Hyperscaler provisioning via Terraform templates (post-quota) + OCI/GCP/AWS lifecycle via their CLIs.
+3. 🔲 Idle auto-shutdown + cost alerts; tunnel supervision (systemd/launchd units).
+4. 🔲 Windows/macOS execution pass; wizard TTY polish (rich TUI optional extra).
+5. 🔲 LiteLLM translator bundle for Chat-only endpoints → Codex/Claude Code.
+6. 🔲 Live HF metadata (params/files/gating) in `models check` for custom ids.
+7. 🔲 LocalAI engine adapter; GPU-family→engine auto-recommendation refinement.
