@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, development]
   pull_request:
   workflow_dispatch:
 
@@ -40,3 +40,22 @@ jobs:
           bash -n examples/remote-setup.ollama.sh
           bash -n examples/demo-generated/remote-setup.sh
           python3 -m compileall -q src
+
+  # Single required status check for branch protection on main
+  # (see docs in CONTRIBUTING.md#branch--merging-workflow and
+  # scripts/setup_protection.sh). Fails unless every test leg and the
+  # shell-syntax job succeeded.
+  all-green:
+    name: all-green
+    needs: [test, shell-syntax]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every CI job to pass
+        run: |
+          echo "test=${{ needs.test.result }} shell-syntax=${{ needs.shell-syntax.result }}"
+          if [ "${{ needs.test.result }}" != "success" ] || [ "${{ needs.shell-syntax.result }}" != "success" ]; then
+            echo "::error::CI gate failed — merging is blocked until tests and shell-syntax pass."
+            exit 1
+          fi
+          echo "All CI jobs green."
