@@ -68,6 +68,19 @@ def get_secret(name: str, config_dir: Path | None = None) -> str | None:
     return None
 
 
+INFERENCE_TOKEN_ENV = "CLOUDFORGE_API_KEY"
+LEGACY_INFERENCE_TOKEN_ENV = "ASTRA_CLOUD_API_KEY"
+
+
+def get_inference_token(config_dir: Path | None = None) -> str | None:
+    """Local inference token: CLOUDFORGE_API_KEY preferred, legacy
+    ASTRA_CLOUD_API_KEY still honoured during the deprecation window.
+    Existing stored credentials are never deleted or migrated silently.
+    """
+    return (get_secret(INFERENCE_TOKEN_ENV, config_dir)
+            or get_secret(LEGACY_INFERENCE_TOKEN_ENV, config_dir))
+
+
 def set_secret(name: str, value: str, config_dir: Path | None = None) -> str:
     """Store via keyring if available, else the 0600 file. Returns backend."""
     try:

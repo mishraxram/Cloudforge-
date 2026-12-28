@@ -50,6 +50,67 @@ def _wait_for_probe(probe_fn, url: str, model: str, timeout: float,
         time.sleep(interval)
 
 
+def _preflight(agent_name: str, config_dir):
+    """Shared launch guards: ready state + endpoint/model + binary present."""
+    cfg = load_config(config_dir)
+    if cfg.deployment_state != "ready":
+        raise CloudAILaunchError(
+            f"Saved deployment state is {cfg.deployment_state!r}, not 'ready'. "
+            "Run `cloudforge wizard`/`cloudforge init` and start the engine "
+            "or tunnel first; agents are launched only against a probed, "
+            "ready endpoint."
+        )
+    if not cfg.endpoint or not cfg.model_id:
+        raise CloudAILaunchError(
+            "Saved config has no endpoint/model. Re-run setup first."
+        )
+    try:
+        agent = get_agent(agent_name)
+    except ValueError as exc:
+        raise CloudAILaunchError(str(exc)) from exc
+    binary = agent.detect()
+    if not binary:
+        raise CloudAILaunchError(
+            f"{agent.display_name} binary {agent.binary!r} not found on PATH. "
+            "Install it first (see its official docs), then re-run."
+        )
+    return cfg, agent, binary
+
+
+def plan_launch(agent_name: str, agent_args: list[str] | None = None, *,
+                config_dir=None, env_overrides: dict | None = None,
+                skip_probe: bool = False, probe_timeout: float = 10.0,
+                probe_fn=None) -> dict:
+    """Dry-run/print-env planning: same guards as launch, executes nothing.
+
+    Returns the exact argv that WOULD run plus a REDACTED env summary
+    (override values are never shown; the child inherits the user's shell
+    environment unchanged apart from explicit KEY=VALUE overrides).
+    """
+    probe_fn = probe_fn or _health_probe
+    cfg, agent, binary = _preflight(agent_name, config_dir)
+    if not skip_probe and not _wait_for_probe(
+            probe_fn, cfg.endpoint, cfg.model_id, probe_timeout, probe_timeout):
+        raise CloudAILaunchError(
+            f"Endpoint {cfg.endpoint} is not reachable (model "
+            f"{cfg.model_id!r}). Start the engine/tunnel, verify with "
+            "`cloudforge test-endpoint`, then re-run."
+        )
+    overrides = dict(env_overrides or {})
+    return {
+        "agent": agent_name,
+        "display_name": agent.display_name,
+        "binary": binary,
+        "argv": [binary, *list(agent_args or [])],
+        "endpoint": cfg.endpoint,
+        "model": cfg.model_id,
+        "deployment_state": cfg.deployment_state,
+        "env_overrides_redacted": {k: "***" for k in sorted(overrides)},
+        "note": ("dry-run: nothing was executed; a real launch inherits "
+                 "your shell environment unchanged plus the overrides above"),
+    }
+
+
 def launch_agent(
     agent_name: str,
     agent_args: list[str] | None = None,
@@ -74,29 +135,7 @@ def launch_agent(
     popen_factory = popen_factory or subprocess.Popen
     start_tunnel_fn = start_tunnel_fn or _start_tunnel
 
-    cfg = load_config(config_dir)
-    if cfg.deployment_state != "ready":
-        raise CloudAILaunchError(
-            f"Saved deployment state is {cfg.deployment_state!r}, not 'ready'. "
-            "Run `cloudforge wizard`/`cloudforge init` and start the engine "
-            "or tunnel first; agents are launched only against a probed, "
-            "ready endpoint."
-        )
-    if not cfg.endpoint or not cfg.model_id:
-        raise CloudAILaunchError(
-            "Saved config has no endpoint/model. Re-run setup first."
-        )
-
-    try:
-        agent = get_agent(agent_name)
-    except ValueError as exc:
-        raise CloudAILaunchError(str(exc)) from exc
-    binary = agent.detect()
-    if not binary:
-        raise CloudAILaunchError(
-            f"{agent.display_name} binary {agent.binary!r} not found on PATH. "
-            "Install it first (see its official docs), then re-run."
-        )
+    cfg, agent, binary = _preflight(agent_name, config_dir)
 
     env = dict(os.environ)
     env.update(env_overrides or {})

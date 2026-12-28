@@ -75,7 +75,7 @@ def test_cli_agents_configure_does_not_crash(tmp_path):
     text = cfg.read_text(encoding="utf-8")
     # Phase 4 (V2): credential is the env-var NAME in `env: [...]`, never a literal secret.
     data = json.loads(text)
-    assert data["providers"]["astra-cloud"]["env"] == ["ASTRA_CLOUD_API_KEY"]
+    assert data["providers"]["astra-cloud"]["env"] == ["CLOUDFORGE_API_KEY"]
     assert "your-local-proxy" not in text
 
 

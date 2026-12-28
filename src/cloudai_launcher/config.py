@@ -7,6 +7,7 @@ agent adapter before it touches a user's file.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import time
 from dataclasses import dataclass, field
@@ -78,11 +79,16 @@ def load_config(config_dir: Path | None = None) -> AppConfig:
 
 
 def save_config(config: AppConfig, config_dir: Path | None = None) -> Path:
+    """Persist atomically (temp file + os.replace in the same directory):
+    a crash or Ctrl-C mid-write can never leave a truncated config.json
+    that loses the recorded deployment/instance tracking."""
     directory = config_dir or default_config_dir()
     directory.mkdir(parents=True, exist_ok=True)
     config.updated_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     path = config_path(directory)
-    path.write_text(json.dumps(config.to_dict(), indent=2) + "\n", encoding="utf-8")
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(config.to_dict(), indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
     return path
 
 

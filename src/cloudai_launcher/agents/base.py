@@ -21,7 +21,8 @@ from dataclasses import dataclass, field
 from ..config import backup_file
 
 PROVIDER_ID = "astra-cloud"
-ENV_VAR = "ASTRA_CLOUD_API_KEY"
+ENV_VAR = "CLOUDFORGE_API_KEY"  # preferred (brief credential migration)
+LEGACY_ENV_VAR = "ASTRA_CLOUD_API_KEY"  # still honoured for existing configs
 
 
 @dataclass
@@ -61,8 +62,13 @@ def backup(path) -> str | None:
 
 
 def env_snippet(base_url: str, model_id: str, env_var: str = ENV_VAR) -> str:
-    return (
-        f"# add to your shell profile / agent launch environment:\n"
-        f"export {env_var}='your-local-proxy-or-engine-token'\n"
-        f"# endpoint: {base_url}   model: {model_id}"
-    )
+    lines = [
+        "# add to your shell profile / agent launch environment:",
+        f"export {env_var}='your-local-proxy-or-engine-token'",
+    ]
+    if env_var == ENV_VAR:
+        # Legacy alias so agent configs written before the CloudForge
+        # rename (which reference ASTRA_CLOUD_API_KEY) keep working.
+        lines.append(f'export {LEGACY_ENV_VAR}="${ENV_VAR}"  # legacy alias')
+    lines.append(f"# endpoint: {base_url}   model: {model_id}")
+    return "\n".join(lines)

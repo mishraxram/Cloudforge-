@@ -288,6 +288,10 @@ def build_app():
         env: list[str] = typer.Option(
             None, "--env", help="KEY=VALUE override for the agent environment (repeatable)."),
         skip_probe: bool = typer.Option(False, "--skip-probe"),
+        dry_run: bool = typer.Option(False, "--dry-run",
+                                     help="Verify guards + probe, print plan, execute nothing."),
+        print_env: bool = typer.Option(False, "--print-env",
+                                       help="Like --dry-run, emphasising redacted env plan."),
         tunnel_host: str = typer.Option(None, "--tunnel-host"),
         ssh_user: str = typer.Option("ubuntu", "--ssh-user"),
         ssh_port: int = typer.Option(22, "--ssh-port"),
@@ -306,7 +310,7 @@ def build_app():
             agent=agent.value,
             agent_args=list(ctx.args or []),
             env=list(env or []),
-            skip_probe=skip_probe,
+            skip_probe=skip_probe, dry_run=dry_run, print_env=print_env,
             tunnel_host=tunnel_host, ssh_user=ssh_user, ssh_port=ssh_port,
             remote_port=remote_port, local_port=local_port, identity=identity,
             config_dir=config_dir))

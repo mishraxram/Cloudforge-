@@ -19,7 +19,7 @@ from .agents import AGENT_NAMES, get_agent
 from .compatibility import MachineSpec, check as compat_check, recommend
 from .config import load_config, save_config
 from .cost import estimate as cost_estimate
-from .credentials import default_config_dir, get_secret
+from .credentials import default_config_dir, get_inference_token, get_secret
 from .doctor import run_doctor
 from .engines.adapters import ENGINES, get_engine
 from .errors import CloudAILaunchError
@@ -162,10 +162,10 @@ def cmd_agents(args) -> int:
         for name in args.agent:
             agent = get_agent(name, write_secret=args.write_secret)
             if agent.protocol == "responses":
-                probe = probe_responses(base, model_id, get_secret("ASTRA_CLOUD_API_KEY"))
+                probe = probe_responses(base, model_id, get_inference_token())
                 print(f"[{ 'ok' if probe['ok'] else '!!'}] {name} prerequisite: {probe['detail']}")
             if agent.protocol == "anthropic":
-                probe = probe_anthropic_messages(base, model_id, get_secret("ASTRA_CLOUD_API_KEY"))
+                probe = probe_anthropic_messages(base, model_id, get_inference_token())
                 print(f"[{'ok' if probe['ok'] else '!!'}] {name} prerequisite: {probe['detail']}")
             res = agent.configure(base_url=base, model_id=model_id,
                                   context_tokens=args.context,
@@ -259,15 +259,15 @@ def cmd_bootstrap_script(args) -> int:
 
 
 def cmd_test_endpoint(args) -> int:
-    result = test_endpoint(args.base_url, args.model, args.api_key or get_secret("ASTRA_CLOUD_API_KEY"),
+    result = test_endpoint(args.base_url, args.model, args.api_key or get_inference_token(),
                            tool_probe=args.tool_probe)
     for c in result["checks"]:
         print(f"[{'ok' if c['ok'] else 'FAIL'}] {c['name']}: {c['detail']}")
     if args.responses_probe:
-        p = probe_responses(args.base_url, args.model, args.api_key or get_secret("ASTRA_CLOUD_API_KEY"))
+        p = probe_responses(args.base_url, args.model, args.api_key or get_inference_token())
         print(f"[{'ok' if p['ok'] else 'FAIL'}] {p['name']}: {p['detail']}  (needed by Codex CLI)")
     if args.anthropic_probe:
-        p = probe_anthropic_messages(args.base_url, args.model, args.api_key or get_secret("ASTRA_CLOUD_API_KEY"))
+        p = probe_anthropic_messages(args.base_url, args.model, args.api_key or get_inference_token())
         print(f"[{'ok' if p['ok'] else 'FAIL'}] {p['name']}: {p['detail']}  (needed by Claude Code)")
     return 0 if result["ok"] else 2
 
@@ -360,7 +360,25 @@ def cmd_run(args) -> int:
     the agent binary. Exit codes/signals propagate. Refuses unless the
     saved deployment state is `ready` and the endpoint probes OK.
     """
-    from .launcher import launch_agent
+    from .launcher import launch_agent, plan_launch
+    if getattr(args, "dry_run", False) or getattr(args, "print_env", False):
+        plan = plan_launch(
+            args.agent, list(args.agent_args or []),
+            config_dir=Path(args.config_dir) if args.config_dir else None,
+            env_overrides=_parse_env_overrides(args.env),
+            skip_probe=args.skip_probe)
+        print(f"agent:     {plan['display_name']} ({plan['binary']})")
+        print(f"argv:      {' '.join(plan['argv'])}")
+        print(f"endpoint:  {plan['endpoint']}  model: {plan['model']}")
+        print(f"state:     {plan['deployment_state']}")
+        print("env overrides (redacted):")
+        if plan["env_overrides_redacted"]:
+            for key in plan["env_overrides_redacted"]:
+                print(f"  {key}=***")
+        else:
+            print("  (none -- child inherits your shell environment unchanged)")
+        print(plan["note"])
+        return 0
     tunnel = None
     if args.tunnel_host:
         tunnel = dict(
@@ -513,8 +531,7 @@ def cmd_connect(args) -> int:
         return 0
     # test: fresh probe (same checks as test-endpoint)
     result = test_endpoint(cfg.endpoint, cfg.model_id,
-                           api_key=get_secret("CLOUDFORGE_API_KEY")
-                           or get_secret("ASTRA_CLOUD_API_KEY"))
+                           api_key=get_inference_token())
     for c in result["checks"]:
         print(f"[{'ok' if c['ok'] else 'FAIL'}] {c['name']}: {c['detail']}")
     print(f"deployment state is {cfg.deployment_state!r}; "
@@ -839,6 +856,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="KEY=VALUE override for the agent environment (repeatable)")
     sp.add_argument("--skip-probe", action="store_true",
                     help="skip the fresh endpoint probe (deployment must still be ready)")
+    sp.add_argument("--dry-run", action="store_true",
+                    help="verify guards + probe, print the exact launch plan, execute nothing")
+    sp.add_argument("--print-env", action="store_true",
+                    help="like --dry-run, emphasising the (redacted) environment plan")
     sp.add_argument("--tunnel-host", default=None,
                     help="open an SSH tunnel to this host for the session")
     sp.add_argument("--ssh-user", default="ubuntu")

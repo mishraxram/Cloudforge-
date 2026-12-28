@@ -108,7 +108,7 @@ def test_full_mock_setup_flow(tmp_path, proxy, monkeypatch):
     cfg_text = (tmp_path / "opencode.json").read_text()
     assert UPSTREAM_KEY not in cfg_text and LOCAL_TOKEN not in cfg_text
     # Phase 4: OpenCode config is V2-shaped; credential is an env-var NAME.
-    assert json.loads(cfg_text)["providers"]["astra-cloud"]["env"] == ["ASTRA_CLOUD_API_KEY"]
+    assert json.loads(cfg_text)["providers"]["astra-cloud"]["env"] == ["CLOUDFORGE_API_KEY"]
 
 
 def test_dry_run_provisions_nothing(tmp_path):

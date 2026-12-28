@@ -40,6 +40,34 @@ def finite_price_or_zero(value) -> float:
     return price if (math.isfinite(price) and price > 0) else 0.0
 
 
+def call_with_bounded_retries(do_once, *, attempts: int = 3,
+                              sleep=None, base_delay: float = 0.5):
+    """Run `do_once` with bounded retry/backoff on transient failures.
+
+    Brief Phase 1.9: retry 429/5xx and transport errors with exponential
+    backoff -- but ONLY for idempotent operations (GETs). Callers must
+    never wrap non-idempotent creates in this; creation is reconciled via
+    provider state instead of blind retries.
+    """
+    import urllib.error
+
+    if sleep is None:
+        sleep = time.sleep
+    attempts = max(1, int(attempts))
+    for attempt in range(attempts):
+        try:
+            return do_once()
+        except urllib.error.HTTPError as exc:
+            retryable = exc.code == 429 or 500 <= exc.code < 600
+            if not retryable or attempt == attempts - 1:
+                raise
+            sleep(base_delay * (2 ** attempt))
+        except urllib.error.URLError:
+            if attempt == attempts - 1:
+                raise
+            sleep(base_delay * (2 ** attempt))
+
+
 def quote_age_seconds(quoted_at: float, now: float | None = None) -> float:
     """Age of a quote in seconds (0.0 for 'unknown timestamp')."""
     if not quoted_at:

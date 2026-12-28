@@ -25,7 +25,8 @@ from ..credentials import get_secret
 from ..errors import NotAuthenticated, ProviderError
 from .base import (PROVENANCE_ESTIMATED, PROVENANCE_PROVIDER,
                    PROVENANCE_UNKNOWN, CloudProvider, Instance, InstanceSpec,
-                   Offer, ProviderInfo, finite_price_or_zero)
+                   Offer, ProviderInfo, call_with_bounded_retries,
+                   finite_price_or_zero)
 
 API_BASE = "https://api.runpod.io/v2"
 DEFAULT_IMAGE = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404"
@@ -74,18 +75,32 @@ class RunPodProvider(CloudProvider):
             )
         return key
 
+    _retry_sleep = time.sleep  # injectable for tests
+
     def _request(self, method: str, path: str, body: dict | None = None) -> dict:
+        from ..credentials import redact
+
         url = f"{API_BASE}{path}"
         data = json.dumps(body).encode() if body is not None else None
-        request = urllib.request.Request(url, data=data, method=method)
-        request.add_header("Authorization", f"Bearer {self._key()}")
-        request.add_header("Content-Type", "application/json")
-        try:
+        key = self._key()
+
+        def _once() -> dict:
+            request = urllib.request.Request(url, data=data, method=method)
+            request.add_header("Authorization", f"Bearer {key}")
+            request.add_header("Content-Type", "application/json")
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 raw = response.read().decode("utf-8")
                 return json.loads(raw) if raw else {}
+
+        try:
+            # Bounded retries for idempotent GETs only; creates run once.
+            if method == "GET":
+                return call_with_bounded_retries(_once, sleep=self._retry_sleep)
+            return _once()
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "ignore")[:500]
+            # Redact before surfacing: provider error bodies can echo
+            # request data; our key must never appear in logs/messages.
+            detail = redact(exc.read().decode("utf-8", "ignore")[:300], [key])
             raise ProviderError(
                 f"RunPod API {method} {path} failed with HTTP {exc.code}: {detail}"
             ) from exc

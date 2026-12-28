@@ -33,7 +33,7 @@ def test_opencode_writes_v2_schema(tmp_path):
     data = json.loads(path.read_text())
     block = data["providers"]["astra-cloud"]
     assert block["package"] == "@opencode/ai/providers/openai-compatible"
-    assert block["env"] == ["ASTRA_CLOUD_API_KEY"]
+    assert block["env"] == ["CLOUDFORGE_API_KEY"]
     assert block["settings"] == {"baseURL": BASE}
     assert block["models"][MODEL]["limit"]["context"] == 32768
     assert "npm" not in block and "options" not in block
@@ -96,7 +96,7 @@ def test_opencode_leaves_unsafe_v1_entry_untouched(tmp_path):
     assert "weird" not in data["providers"]
     assert any("Left legacy V1" in w for w in res.warnings)
     # Our block still written in V2.
-    assert data["providers"]["astra-cloud"]["env"] == ["ASTRA_CLOUD_API_KEY"]
+    assert data["providers"]["astra-cloud"]["env"] == ["CLOUDFORGE_API_KEY"]
 
 
 def test_opencode_v2_existing_config_preserved(tmp_path):

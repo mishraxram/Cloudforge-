@@ -93,7 +93,38 @@ after a live engine load on the target — offline checks always say `no`),
 
 Planned command groups from the product brief that do **not** exist yet —
 no placeholders are shipped for them: `deploy plan/create/status` as separate
-verbs (use `init` + `status`), `instances list/show <id>`, provider-neutral
-`storage *` management, `connect *` group (use `tunnel`/`proxy`/`test-endpoint`),
-`costs usage` (providers don't report billable usage to us), `logs`, and
-`config show`. See `IMPLEMENTATION_STATUS.md` for the current capability map.
+verbs (use `init` + `status`). See `IMPLEMENTATION_STATUS.md` for the current
+capability map.
+
+## Storage, instances, connect, costs, config, logs
+
+- `storage list|create|delete --provider P [--size-gb N --purpose
+  model_weights|model_cache|workspace|checkpoints|logs] [--yes]` —
+  provider-neutral persistent volumes. Only providers whose adapter
+  implements storage support this (currently the mock simulator); others
+  say so honestly instead of faking volumes. Delete destroys the volume
+  AND its data and requires `--yes`; deleting compute never deletes a
+  volume. `init --persistent-storage-gb N --storage-purpose P` creates
+  and attaches one during setup where supported.
+- `instances list|show <id>` — recorded current + preserved previous
+  instances with provider-confirmed status and attached storage.
+- `connect status|test` — saved endpoint/deployment state, or a fresh
+  probe of the saved endpoint.
+- `costs estimate|usage` — estimate from the recorded hourly price
+  (labelled client-side, not provider-enforced); `usage` honestly exits
+  with "not available" where no adapter reports billing data.
+- `config show` — saved config as JSON with secret-looking keys redacted.
+- `logs` — saved setup steps (redacted).
+
+## Credential migration, atomic state, retries, launch dry-run
+
+- Local inference token: `CLOUDFORGE_API_KEY` preferred; legacy
+  `ASTRA_CLOUD_API_KEY` still honoured during deprecation (env snippets
+  export both). New agent configs write the CloudForge name only.
+- `config.json` writes are atomic (temp file + rename); a crash mid-write
+  keeps the previous valid config.
+- Provider reads retry 429/5xx with bounded backoff (idempotent only —
+  creates are never blind-retried); provider error bodies are redacted
+  before surfacing.
+- `run --dry-run` / `run --print-env`: runs all launch guards + probe,
+  prints the exact argv and a redacted env summary, executes nothing.
