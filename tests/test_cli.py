@@ -6,12 +6,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def run_cli(*args, cwd=None):
+    import os
+
+    env = dict(os.environ)
+    env.update({"PYTHONPATH": str(ROOT / "src"), "HOME": str(ROOT),
+                "PYTHONIOENCODING": "utf-8"})
+    # Windows Path.home() reads USERPROFILE, not HOME.
+    env.setdefault("USERPROFILE", str(ROOT))
+    env["USERPROFILE"] = str(ROOT)
     return subprocess.run(
         [sys.executable, "-m", "cloudai_launcher", *args],
-        capture_output=True, text=True, cwd=cwd or ROOT,
-        env={"PATH": "/usr/bin:/bin:/usr/local/bin", "PYTHONPATH": str(ROOT / "src"),
-             "HOME": str(ROOT)},
-        timeout=60,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        cwd=cwd or ROOT, env=env, timeout=60,
     )
 
 
@@ -37,19 +43,27 @@ def test_cli_agents_configure_does_not_crash(tmp_path):
     """Regression: `agents configure` used args the parser never defined
     (config_dir / local_port) and passed local_port to adapters that do not
     accept it -- AttributeError/TypeError on first real use."""
-    env = {"PATH": "/usr/bin:/bin:/usr/local/bin",
-           "PYTHONPATH": str(ROOT / "src"),
-           "HOME": str(tmp_path),
-           "CLOUDAI_CONFIG_DIR": str(tmp_path / "cfg")}
+    import os
+
+    # OPENCODE_CONFIG is honoured before any HOME/XDG resolution, which makes
+    # the target path identical on Linux/macOS/Windows (Path.home() differs).
+    cfg = tmp_path / "opencode.json"
+    env = dict(os.environ)
+    env.update({"PYTHONPATH": str(ROOT / "src"),
+                "HOME": str(tmp_path),
+                "USERPROFILE": str(tmp_path),
+                "OPENCODE_CONFIG": str(cfg),
+                "CLOUDAI_CONFIG_DIR": str(tmp_path / "cfg"),
+                "PYTHONIOENCODING": "utf-8"})
     out = subprocess.run(
         [sys.executable, "-m", "cloudai_launcher", "agents", "configure", "opencode",
          "--base-url", "http://127.0.0.1:11434/v1",
          "--model", "qwen3-coder-30b-a3b-q4_k_m"],
-        capture_output=True, text=True, cwd=tmp_path, env=env, timeout=60,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        cwd=tmp_path, env=env, timeout=60,
     )
     assert out.returncode == 0, out.stdout + out.stderr
     assert "changed=True" in out.stdout
-    cfg = tmp_path / ".config" / "opencode" / "opencode.json"
     assert cfg.is_file()
     text = cfg.read_text(encoding="utf-8")
     assert "{env:ASTRA_CLOUD_API_KEY}" in text  # env ref only, never a literal secret
