@@ -11,6 +11,26 @@ model was downloaded, and no real coding-agent install was modified.**
 sandbox's own throwaway `~/.config/opencode/opencode.json` with a backup —
 exactly what the command is designed to do.)
 
+## Senior engineering audit (2026-12-28, independent)
+
+Independent audit of this branch (`04764c6`) recorded in
+`docs/SENIOR_ENGINEERING_AUDIT.md` (roadmap + traceability alongside).
+Local evidence on Python 3.13/OpenSSH 10.6: **2 failed / 274 passed /
+20 skipped** — both failures root-caused, neither yet fixed on this
+branch: (1) typer 0.30.1 no longer ships a standalone `click` module, so
+bare non-TTY `cloudforge` crashes at `cloudforge_cli.py:793`;
+(2) `tests/ssh_harness.py` takes fingerprint tokens from `ssh-keyscan`'s
+`# ... SSH-2.0-...` banner line, so the hermetic-sshd fixture fails and
+the 20 real-SSH tests skip silently on modern OpenSSH. Also confirmed:
+`main` CI red (macOS legs cancelled mid-run), dev branch has no CI runs,
+Oracle Always Free entitlement facts re-verified against official docs
+(match). One security-relevant gap registered: unquoted model ids/paths
+in remote shell commands (`engines/adapters.py`). Fixes are sequenced in
+`docs/IMPLEMENTATION_ROADMAP.md` (M0 = green suite + green PR CI).
+Checkpoints `e5c13ab` and the four externally-referenced brief documents
+remain unavailable/never-existed — see `docs/REQUIREMENT_TRACEABILITY.md`
+§0.
+
 ### 0.2.0 hardening pass (2026-12-28)
 
 Deep re-audit of the 0.1.0 MVP before publishing. Fixes (see `CHANGELOG.md`):

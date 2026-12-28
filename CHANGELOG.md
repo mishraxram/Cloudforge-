@@ -6,6 +6,21 @@ All notable changes are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+- Senior engineering audit (2026-12-28): `docs/SENIOR_ENGINEERING_AUDIT.md`,
+  `docs/IMPLEMENTATION_ROADMAP.md`, `docs/REQUIREMENT_TRACEABILITY.md`.
+  Registered known issues with evidence: bare non-TTY `cloudforge` crashes
+  under typer 0.30.1 (direct `click` import, `cloudforge_cli.py:793`);
+  `tests/ssh_harness.py` mis-parses `ssh-keyscan` banner lines on
+  OpenSSH 10.x (20 real-SSH tests silently skip); user-controlled model
+  ids/paths interpolated unquoted into remote shell commands
+  (`engines/adapters.py`); keyring failures silently fall back to
+  plaintext storage (`credentials.py`); `examples/demo-opencode.json`
+  still V1-shaped while the adapter writes V2; `main` CI red (macOS legs
+  cancelled) and the dev branch has no CI runs. Oracle Always Free
+  entitlement facts re-verified against official docs on 2026-12-28
+  (2 OCPU/12 GB A1, no GPU, 200 GB pool, idle-reclamation p95 rules).
+
 ### Changed
 - Oracle Always Free eligibility correction: category stays FREE WITH LIMITS, but the registry now carries explicit disclosure metadata (`payment_method_required`, `verification_authorization`, `signup_restrictions`, `resource_limits`, `eligibility_verified_at`). New-account signup requires payment-method verification (temporary authorization may occur), so under the zero-payment-method policy CloudForge no longer recommends creating a new Oracle account; an existing tenancy may be used only after confirming no paid resources / no outstanding billing exposure. Disclosure surfaces in `providers` output, the `init --free-only` step record, `assert_free_only` evidence, and OCI guidance (which no longer suggests account creation). Added an end-to-end deployment checklist for an existing free Linux VM to `docs/FREE_TIER.md` (SSH fingerprint verification → engine bootstrap → remote model download → inference test → secure tunnel → OpenCode).
 
