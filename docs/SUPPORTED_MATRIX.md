@@ -32,7 +32,7 @@ implemented against the documented REST API, needs *your* key/budget to run ·
 
 | Agent | Protocol | Adapter | Secret handling | Caveat |
 |---|---|---|---|---|
-| OpenCode | Chat Completions | ✅ merge `opencode.json`, backup | `{env:ASTRA_CLOUD_API_KEY}` | 1.x shape written (2.x reads it); restart + `/models` to verify |
+| OpenCode | Chat Completions | ✅ V2 `providers` schema written; simple V1 entries migrated reversibly (backup first), unsafe entries left in legacy block; restart + `/models` to verify | `env: ["ASTRA_CLOUD_API_KEY"]` (name only) | Verified against OpenCode docs 2026-12-28; not yet run through a real OpenCode 2.x binary |
 | Aider | Chat Completions | ✅ merge `.aider.conf.yml` | env snippet (`OPENAI_API_KEY` shadows real key in that shell) | Needs `openai/` model prefix (handled) |
 | Continue | Chat Completions | ✅ merge when PyYAML present, else snippet file | `${ASTRA_CLOUD_API_KEY}` ref | Autocomplete slot needs its own model |
 | Codex CLI | **Responses** | ✅ merge `~/.codex/config.toml` | `env_key` (no literal) | Endpoint **must** serve `/v1/responses` — probe first |

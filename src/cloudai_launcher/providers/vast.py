@@ -41,6 +41,10 @@ class VastProvider(CloudProvider):
                      "vary by host/reliability -- always query live.",
         gpu_summary="RTX 3090/4090, A100, H100 etc. from individual hosts.",
         automation="full (REST API)",
+        capabilities={"offers": True, "provisioning": True, "ssh_details": True,
+                      "lifecycle": True, "persistent_storage": False,
+                      "billing_usage": False, "snapshots": False,
+                      "idempotent_create": False},
     )
 
     def __init__(self, api_key: str | None = None, timeout: float = 60.0):

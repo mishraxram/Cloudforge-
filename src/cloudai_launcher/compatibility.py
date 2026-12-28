@@ -33,6 +33,21 @@ class CompatibilityResult:
     available_disk_gb: float
     reasons: list[str]
     warnings: list[str]
+    # Separated truth labels (brief Phase 2): a hardware estimate is NOT a
+    # live verification, and neither implies agent-protocol compatibility.
+    # Values: True/False, or None = unknown until probed live.
+    labels: dict = field(default_factory=dict)
+
+    def label_line(self) -> str:
+        def fmt(key: str) -> str:
+            value = self.labels.get(key)
+            return {True: "yes", False: "no", None: "unknown"}.get(value, "unknown")
+
+        return (f"  labels: model_available={fmt('model_available')} "
+                f"hardware_fit_estimated={fmt('hardware_fit_estimated')} "
+                f"hardware_fit_verified={fmt('hardware_fit_verified')} "
+                f"agent_protocol_compatible={fmt('agent_protocol_compatible')} "
+                f"tool_calling_verified={fmt('tool_calling_verified')}")
 
     def summary(self) -> str:
         status = "OK" if self.ok else "DOES NOT FIT"
@@ -42,6 +57,7 @@ class CompatibilityResult:
             f"{self.available_memory_gb:.1f} GB available",
             f"  disk:   needs ~{self.required_disk_gb:.1f} GB of "
             f"{self.available_disk_gb:.1f} GB available",
+            self.label_line(),
         ]
         lines += [f"  ! {r}" for r in self.reasons]
         lines += [f"  warning: {w}" for w in self.warnings]
@@ -118,6 +134,19 @@ def check(model: ModelInfo, machine: MachineSpec, quant: str | None = None,
         available_disk_gb=machine.disk_gb,
         reasons=reasons,
         warnings=warnings,
+        labels={
+            # The model object resolved (catalog or custom resolve), so it
+            # is available to attempt; custom ids carry guessed sizes.
+            "model_available": True,
+            # The arithmetic estimate above (VRAM/RAM/disk at stated ctx).
+            "hardware_fit_estimated": not reasons,
+            # Only a live engine load on the target machine verifies fit.
+            "hardware_fit_verified": False,
+            # Only an endpoint probe per protocol can answer this.
+            "agent_protocol_compatible": None,
+            # Catalog tool_calling claim is not a live verification.
+            "tool_calling_verified": False,
+        },
     )
 
 

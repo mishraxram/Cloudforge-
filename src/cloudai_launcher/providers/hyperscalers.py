@@ -121,6 +121,10 @@ class GcpProvider(_GuidedProvider):
         gpu_summary="T4/L4/A2/A3 shapes exist, but need a billing account "
                     "+ per-region GPU quota (new projects start at 0).",
         automation="guided (CLI auth + generated bootstrap)",
+        capabilities={"offers": False, "provisioning": False,
+                      "ssh_details": False, "lifecycle": False,
+                      "persistent_storage": False, "billing_usage": False,
+                      "snapshots": False, "idempotent_create": False},
     )
 
     def auth_instructions(self) -> str:
@@ -156,6 +160,10 @@ class OciProvider(_GuidedProvider):
         gpu_summary="GPU shapes (A10, L4, A100, H100...) are paid/trial only; "
                     "Always Free shapes host only small CPU models.",
         automation="guided (CLI auth + generated bootstrap)",
+        capabilities={"offers": False, "provisioning": False,
+                      "ssh_details": False, "lifecycle": False,
+                      "persistent_storage": False, "billing_usage": False,
+                      "snapshots": False, "idempotent_create": False},
     )
 
     def auth_instructions(self) -> str:
@@ -187,6 +195,10 @@ class AwsProvider(_GuidedProvider):
         gpu_summary="g5/g6 (L4/A10G...), p4/p5 etc. after a Service Quotas "
                     "increase for 'Running On-Demand G and VT instances'.",
         automation="guided (CLI auth + generated bootstrap)",
+        capabilities={"offers": False, "provisioning": False,
+                      "ssh_details": False, "lifecycle": False,
+                      "persistent_storage": False, "billing_usage": False,
+                      "snapshots": False, "idempotent_create": False},
     )
 
     def auth_instructions(self) -> str:

@@ -42,6 +42,10 @@ class RunPodProvider(CloudProvider):
                      "offered -- check your account; do not assume free.",
         gpu_summary="RTX 4090, L4, A100, H100 etc. via live catalog.",
         automation="full (API v2)",
+        capabilities={"offers": True, "provisioning": True, "ssh_details": True,
+                      "lifecycle": True, "persistent_storage": False,
+                      "billing_usage": False, "snapshots": False,
+                      "idempotent_create": False},
     )
 
     def __init__(self, api_key: str | None = None, timeout: float = 60.0):

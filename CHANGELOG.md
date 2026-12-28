@@ -8,6 +8,30 @@ All notable changes are documented here. Format follows
 
 ### Added
 
+- Post-review fixes (commit `0eec511`): RunPod GPU/pod IDs URL-encoded in
+  paths with exact identity validation; RunPod price revalidation on both
+  lookup paths (missing price rejected, >5% drift stops create); monetary
+  inputs validated with `math.isfinite` — NaN/Inf/negative/unknown prices
+  and caps rejected, zero price from a paid provider treated as unknown;
+  proxy rejects chunked `Transfer-Encoding` and duplicate
+  `Content-Length` before reading bodies and handles mid-stream upstream
+  timeouts/disconnects; instance reuse requires exact provider+offer-id
+  match (legacy missing offer id is not a match), stopped instances are
+  started+verified or reuse refused, and superseded instances are
+  preserved in `config.previous_instance_ids` (never silently orphaned).
+- Next milestone: `models inspect` on both CLIs (sourced catalog metadata;
+  custom HF ids resolved via the official HF API with revision/license/
+  architecture/safetensors totals — unverified estimates labelled);
+  compatibility output now separates `model_available`,
+  `hardware_fit_estimated`, `hardware_fit_verified`,
+  `agent_protocol_compatible`, `tool_calling_verified`; explicit provider
+  `capabilities` (offers/provisioning/ssh/lifecycle/storage/billing/
+  snapshots/idempotency) declared per provider and shown by `providers`;
+  bare `cloudforge` on a TTY runs doctor checks then the wizard (non-TTY
+  prints help, exit 0); `version` subcommand on both CLIs; new
+  `docs/CLI.md`. Zero-cost: everything mock/offline-testable, no cloud
+  provisioning.
+
 - Phase 3 branded `cloudforge` CLI (Typer, optional `cloudforge` extra):
   same handlers/guards/exit codes as `cloudai` (argparse, unchanged);
   core stays stdlib-only, missing-extra path exits 2 with install hint.

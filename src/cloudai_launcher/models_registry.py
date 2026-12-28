@@ -271,6 +271,73 @@ def resolve_custom(hf_id: str) -> ModelInfo:
     )
 
 
+def _hf_get_json(url: str, timeout: float):
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "cloudai-launcher/0.1"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def inspect_huggingface(hf_id: str, timeout: float = 15.0,
+                        _fetch=None) -> dict | None:
+    """Fetch sourced metadata for one HF repo via the official model API.
+
+    `GET https://huggingface.co/api/models/{id}` returns the revision
+    commit (`sha`), license tags, gated status, pipeline/library, the
+    safetensors parameter totals, and the file list. Anything the API
+    does not report stays ``None`` ("unknown") -- never guessed. Returns
+    None on any network/API failure so callers can degrade offline.
+    `_fetch(url, timeout) -> dict` is injectable for tests.
+    """
+    fetch = _fetch or _hf_get_json
+    url = f"https://huggingface.co/api/models/{urllib.parse.quote(hf_id, safe='/')}"
+    try:
+        data = fetch(url, timeout)
+    except Exception:
+        return None
+    if not isinstance(data, dict) or not data.get("id"):
+        return None
+    import time as _time
+
+    tags = data.get("tags") or []
+    license_tag = next(
+        (t.split(":", 1)[-1] for t in tags if t.startswith("license:")),
+        None)
+    card = data.get("cardData") or {}
+    safetensors = data.get("safetensors") or {}
+    total_params = None
+    params = safetensors.get("parameters") or {}
+    if isinstance(params, dict) and params:
+        try:
+            total_params = sum(float(v) for v in params.values())
+        except (TypeError, ValueError):
+            total_params = None
+    siblings = [s.get("rfilename") for s in (data.get("siblings") or [])
+                if isinstance(s, dict) and s.get("rfilename")]
+    config = data.get("config") or {}
+    architectures = config.get("architectures") or []
+    return {
+        "source": "huggingface-api",
+        "checked_at": _time.time(),
+        "id": data.get("id"),
+        "revision": data.get("sha"),  # immutable commit when present
+        "license": card.get("license") or license_tag,
+        "gated": data.get("gated", False),
+        "pipeline_tag": data.get("pipeline_tag"),
+        "library_name": data.get("library_name"),
+        "architecture": architectures[0] if architectures else None,
+        "safetensors_total_params": total_params,
+        "safetensors_total_gb": (
+            safetensors.get("total") / GB
+            if isinstance(safetensors.get("total"), (int, float)) else None),
+        "files": siblings,
+        "has_gguf": any(f.lower().endswith(".gguf") for f in siblings),
+        "has_safetensors": any(f.lower().endswith(".safetensors") for f in siblings),
+        "downloads": data.get("downloads"),
+        "likes": data.get("likes"),
+    }
+
+
 def search_huggingface(query: str, limit: int = 10, timeout: float = 15.0) -> list[dict]:
     """Public HF model search (no token needed for public models).
 

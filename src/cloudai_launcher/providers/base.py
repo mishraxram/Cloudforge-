@@ -99,6 +99,15 @@ class Instance:
     raw: dict = field(default_factory=dict)
 
 
+# Canonical capability keys (brief Phase 2: capabilities explicit, never
+# implied by a CLI being installed). Values: True (supported via API),
+# False (not supported/not implemented), absent = unknown.
+PROVIDER_CAPABILITIES = (
+    "offers", "provisioning", "ssh_details", "lifecycle",
+    "persistent_storage", "billing_usage", "snapshots", "idempotent_create",
+)
+
+
 @dataclass
 class ProviderInfo:
     name: str
@@ -107,6 +116,18 @@ class ProviderInfo:
     free_summary: str
     gpu_summary: str
     automation: str  # full | guided | manual
+    capabilities: dict = field(default_factory=dict)
+
+    def capability(self, key: str) -> bool | None:
+        """True/False if declared, None if unknown (never guessed)."""
+        return self.capabilities.get(key)
+
+    def capability_summary(self) -> str:
+        parts = []
+        for key in PROVIDER_CAPABILITIES:
+            value = self.capabilities.get(key)
+            parts.append(f"{key}={'yes' if value else 'no' if value is False else 'unknown'}")
+        return " ".join(parts)
 
 
 class CloudProvider(ABC):

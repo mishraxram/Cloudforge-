@@ -25,7 +25,8 @@ from .engines.adapters import ENGINES, get_engine
 from .errors import CloudAILaunchError
 from .health import probe_anthropic_messages, probe_responses, test_endpoint
 from .mock_server import serve as serve_mock_server
-from .models_registry import get_model, list_models, resolve_custom, search_huggingface
+from .models_registry import (get_model, inspect_huggingface, list_models,
+                              resolve_custom, search_huggingface)
 from .providers import PROVIDER_NAMES, get_provider
 from .providers.base import InstanceSpec
 from .proxy import serve_proxy
@@ -39,6 +40,11 @@ def _fmt_steps(result) -> str:
 
 
 # --------------------------------------------------------------------------
+def cmd_version(args) -> int:
+    print(f"cloudai {__version__}")
+    return 0
+
+
 def cmd_doctor(args) -> int:
     report = run_doctor(Path(args.config_dir) if args.config_dir else None)
     for c in report["checks"]:
@@ -55,7 +61,8 @@ def cmd_providers(args) -> int:
         print(f"         free:      {p.info.free_summary}")
         print(f"         gpu:       {p.info.gpu_summary}")
         print(f"         auth:      {p.info.auth_summary}")
-        print(f"         automation:{p.info.automation}\n")
+        print(f"         automation:{p.info.automation}")
+        print(f"         caps:      {p.info.capability_summary()}\n")
     return 0
 
 
@@ -79,6 +86,44 @@ def cmd_models(args) -> int:
         result = compat_check(model, machine, quant=args.quant, context_tokens=args.context)
         print(result.summary())
         return 0 if result.ok else 2
+    elif args.models_cmd == "inspect":
+        model = get_model(args.model_id)
+        custom = model is None
+        if custom:
+            model = resolve_custom(args.model_id)
+        print(f"{model.name}  [{model.model_id}]")
+        print(f"  hf_id:        {model.hf_id}")
+        print(f"  family:       {model.family}  params={model.params_b}B"
+              + (f" active={model.active_params_b}B" if model.active_params_b else ""))
+        print(f"  context:      {model.context_tokens} tokens")
+        print(f"  license:      {model.license}  gated={model.gated}")
+        for quant, size in sorted(model.quant_sizes_gb.items()):
+            print(f"  quant:        {quant:8s} {size:.1f} GB")
+        print(f"  default_quant:{model.default_quant}  kv_bytes/token={model.kv_bytes_per_token}")
+        print(f"  gguf_hf_id:   {model.gguf_hf_id or '(none)'}")
+        print(f"  ollama_tag:   {model.ollama_tag or '(none)'}")
+        print(f"  engines:      {', '.join(model.preferred_engines)}")
+        print(f"  tool_calling: {'catalog-claimed (not live-verified)' if model.tool_calling else 'no'}")
+        if model.notes:
+            print(f"  notes:        {model.notes}")
+        if custom:
+            print("  UNVERIFIED custom model: sizes above are ESTIMATED from the")
+            print("  repo name, not measured. Fetching sourced HF metadata...")
+            meta = inspect_huggingface(model.hf_id)
+            if meta:
+                print(f"  hf_revision:  {meta['revision'] or 'unknown'}")
+                print(f"  hf_license:   {meta['license'] or 'unknown'}")
+                print(f"  hf_gated:     {meta['gated']}")
+                print(f"  hf_arch:      {meta['architecture'] or 'unknown'}")
+                print(f"  hf_safetensors_total_gb: "
+                      f"{meta['safetensors_total_gb'] if meta['safetensors_total_gb'] is not None else 'unknown'}")
+                print(f"  hf_files:     {len(meta['files'])} files; "
+                      f"gguf={'yes' if meta['has_gguf'] else 'no'} "
+                      f"safetensors={'yes' if meta['has_safetensors'] else 'no'}")
+            else:
+                print("  hf_metadata:  unavailable (offline or repo not found);")
+                print("                treat ALL sizes above as unverified estimates.")
+        return 0
     elif args.models_cmd == "recommend":
         machine = MachineSpec(gpu_name=args.gpu, gpu_vram_gb=args.vram,
                               ram_gb=args.ram, disk_gb=args.disk)
@@ -394,6 +439,9 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--config-dir", default=None,
                         help="app config/state dir (default: OS config dir)")
 
+    sp = sub.add_parser("version", help="print version and exit")
+    sp.set_defaults(func=cmd_version)
+
     sp = sub.add_parser("doctor", help="check local readiness + provider/agent visibility")
     add_common(sp)
     sp.set_defaults(func=cmd_doctor)
@@ -421,6 +469,8 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--disk", type=float, default=100.0)
     x.add_argument("--quant", default=None)
     x.add_argument("--context", type=int, default=None)
+    x = msub.add_parser("inspect", help="sourced metadata for a catalog or custom HF model")
+    x.add_argument("model_id")
     x = msub.add_parser("recommend")
     x.add_argument("--gpu", default="custom")
     x.add_argument("--vram", type=float, default=24.0)

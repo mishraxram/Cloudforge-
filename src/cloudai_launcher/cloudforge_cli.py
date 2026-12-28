@@ -97,6 +97,11 @@ def build_app():
     ):
         pass
 
+    @app.command()
+    def version():
+        """Print version and exit."""
+        typer.echo(f"cloudforge {__version__}")
+
     # -- simple delegating commands -------------------------------------
     @app.command()
     def doctor(config_dir: str = typer.Option(None, "--config-dir")):
@@ -359,6 +364,11 @@ def build_app():
             models_cmd="check", model_id=model_id, gpu=gpu, vram=vram,
             ram=ram, disk=disk, quant=quant, context=context))
 
+    @models_app.command("inspect")
+    def models_inspect(model_id: str):
+        """Sourced metadata for a catalog or custom HF model."""
+        _run(_cli.cmd_models, _models_ns(models_cmd="inspect", model_id=model_id))
+
     @models_app.command("recommend")
     def models_recommend(
         gpu: str = typer.Option("custom"),
@@ -407,9 +417,45 @@ def build_app():
     return app
 
 
+def _is_interactive() -> bool:
+    """True only on a real terminal (never in pipes/CI/agent harnesses)."""
+    try:
+        return bool(sys.stdin.isatty() and sys.stdout.isatty())
+    except Exception:
+        return False
+
+
+def _home() -> None:
+    """Bare `cloudforge` on a TTY: welcome + system checks, then wizard.
+
+    Non-TTY invocations print help instead (scripts/CI must never block on
+    interactive prompts). Both paths reuse the same handlers as
+    `cloudforge doctor` / `cloudforge wizard`.
+    """
+    from . import cli as _cli
+
+    app = build_app()
+    if not _is_interactive():
+        from click import Context
+        from typer.main import get_command
+
+        cmd = get_command(app)
+        typer.echo(cmd.get_help(Context(cmd, info_name="cloudforge")))
+        return
+    typer.echo("CloudForge — cloud inference control plane")
+    typer.echo("Running system checks (doctor), then the setup wizard...\n")
+    _run(_cli.cmd_doctor, SimpleNamespace(config_dir=None))
+    typer.echo("")
+    _run(_cli.cmd_wizard,
+         SimpleNamespace(config_dir=None, output_dir=None, plain=False))
+
+
 def main() -> None:
     """Console entry point for `cloudforge`."""
     _require_typer()
+    if len(sys.argv) <= 1:
+        _home()
+        return
     build_app()()
 
 

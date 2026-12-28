@@ -34,7 +34,9 @@ research evidence below remains valid; refreshed Dec-2026 facts are in
 
 | Check | Result |
 |---|---|
-| `python3 -m pytest tests -q` | **94 passed** (63 pre-Phase-2 + 13 provider-contract + 9 proxy-hardening + 9 recovery tests; E2E: mock provider → mock engine → authenticated proxy → probes → agent config) |
+| `python3 -m pytest tests -q` | **170 passed** (156 after Phase 0–4 + review fixes, +14 next-milestone tests; E2E: mock provider → mock engine → authenticated proxy → probes → agent config) |
+| Post-review fixes (`0eec511`) | RunPod URL-encoded ids + identity check; both-path price revalidation; NaN/inf/unknown pricing rejected (`math.isfinite`); proxy chunked/duplicate-CL rejection + mid-stream timeout handling; exact-offer-only reuse, stopped start+verify, `previous_instance_ids` preservation — 39 regression tests ✅ |
+| Next milestone (Workstreams 2–3) | `models inspect` (catalog + official HF API metadata, unverified-labelled); separated compat labels (`hardware_fit_verified=no` offline, protocol/tool-calling unknown until probed); explicit provider `capabilities` on all 6 providers (guided declare all-False); bare `cloudforge` TTY home (doctor→wizard) / non-TTY help; `version` subcommand both CLIs; `docs/CLI.md` ✅ (14 tests) |
 | Phase 2 proxy hardening (tests + live smoke) | constant-time token compare, 413 oversized body, 400 bad Content-Length, 503 concurrency cap, 502 upstream timeout, SSE chunk streaming + client-disconnect survival, prompt graceful shutdown — all ✅ (live: no/wrong token 401, right token 200 models+chat+stream) |
 | Phase 2 provider contracts | sanitized RunPod/Vast fixtures (docs retrieved 2026-12-28, URLs in `tests/fixtures/README.md`); malformed/missing-field/429/expired-quote cases pass offline ✅ |
 | Phase 2 provenance + quote TTL | per-field provenance recorded end-to-end (RunPod cpu/ram/disk = estimated); `quoted_at` persisted in config/dashboard/plan; expired quotes (600s TTL) rejected pre-create in all providers ✅ |

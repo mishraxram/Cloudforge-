@@ -35,6 +35,10 @@ class MockProvider(CloudProvider):
         free_summary="Free: nothing is created or billed.",
         gpu_summary="Simulated RTX 4090 / L4 / A100 / CPU offers.",
         automation="full (simulated)",
+        capabilities={"offers": True, "provisioning": True, "ssh_details": True,
+                      "lifecycle": True, "persistent_storage": False,
+                      "billing_usage": False, "snapshots": False,
+                      "idempotent_create": False},
     )
 
     def __init__(self, config_dir: Path):
