@@ -122,14 +122,18 @@ numbered prompts. Design rationale: [`docs/ADR-004-rich-wizard-ui.md`](docs/ADR-
 ### Try it right now — zero cloud, zero cost (mock demo)
 
 ```bash
+cloudai serve-mock --model qwen3-coder-30b-a3b-q4_k_m &   # test-double engine FIRST (port 11435)
 cloudai init --provider mock --engine mock \
   --model qwen3-coder-30b-a3b-q4_k_m --gpu 4090 \
-  --agent opencode --yes-paid          # mock "paid" guard still exercises the safety path
+  --agent opencode --yes-paid --budget-cap 500 --local-port 11435
+# init probes the endpoint for real: with serve-mock running it reaches
+# state `ready` and configures OpenCode. Without a live engine it stops at
+# `instance_created`, prints `probe-failed`, and does NOT touch agent
+# configs -- by design. (Paid runs always need a finite --budget-cap.)
 
-cloudai serve-mock &                   # local test-double inference server
 cloudai test-endpoint --base-url http://127.0.0.1:11435/v1 \
   --model qwen3-coder-30b-a3b-q4_k_m --tool-probe --responses-probe --anthropic-probe
-cloudai status                         # dashboard
+cloudai status                         # dashboard (incl. deployment state)
 ```
 
 ### Fastest real-cloud path (RunPod, ~5 minutes)

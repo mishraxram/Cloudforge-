@@ -5,7 +5,7 @@ actually fit this machine's VRAM (or RAM, CPU-only), RAM and disk?
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .models_registry import CATALOG, ModelInfo
 
@@ -16,6 +16,9 @@ class MachineSpec:
     gpu_vram_gb: float = 0.0
     ram_gb: float = 16.0
     disk_gb: float = 50.0
+    # InstanceSpec.provenance carried over (field -> provider_reported |
+    # estimated | unknown). Empty = not tracked (legacy call sites).
+    provenance: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -68,6 +71,20 @@ def check(model: ModelInfo, machine: MachineSpec, quant: str | None = None,
             f"Needs ~{required_disk:.1f} GB disk but only {machine.disk_gb:.1f} GB "
             "provisioned. Increase the disk before downloading."
         )
+    # Provenance honesty: a disk/RAM figure the provider never reported
+    # must not be presented as a verified capacity.
+    for field_name, label in (("disk_gb", "disk size"), ("ram_gb", "RAM size")):
+        src = (machine.provenance or {}).get(field_name)
+        if src == "estimated":
+            warnings.append(
+                f"{label} is estimated, not provider-reported; verify the "
+                "actual machine spec before downloading."
+            )
+        elif src == "unknown":
+            warnings.append(
+                f"{label} provenance is unknown (provider did not report "
+                "it); treat the fit check as provisional."
+            )
     if not on_gpu:
         warnings.append(
             "CPU-only inference will be slow (often <10 tok/s for 30B-class "

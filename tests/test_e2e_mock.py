@@ -81,21 +81,26 @@ def test_responses_and_anthropic_probes(proxy):
 
 def test_full_mock_setup_flow(tmp_path, proxy, monkeypatch):
     monkeypatch.setenv("OPENCODE_CONFIG", str(tmp_path / "opencode.json"))
-    # Point agent config at the running proxy for the probe; run_setup uses
-    # local_port for the recorded endpoint, so assert on structure instead.
+    # Phase 1 truthfulness: run_setup only reaches `ready` (and only then
+    # configures agents) after a REAL probe passes. Point the probe at the
+    # running proxy fixture; the recorded agent endpoint stays local_port.
     result = run_setup(SetupRequest(
         provider_name="mock", model_id=MODEL,
         agents=["opencode"], budget_cap_usd=1000.0, confirm_paid=True,
         local_port=11435, config_dir=tmp_path, output_dir=tmp_path / "gen",
+        probe_url=proxy, probe_api_key=LOCAL_TOKEN,
     ))
+    assert result.state == "ready", result.steps
     assert result.config is not None
     assert result.config.provider == "mock"
     assert result.config.instance_id.startswith("mock-")
+    assert result.config.deployment_state == "ready"
     assert result.bootstrap_script.startswith("#!")
     assert (tmp_path / "gen" / "dashboard.json").is_file()
     steps = {s["step"]: s["status"] for s in result.steps}
     assert steps["provision"] == "ok"
     assert steps["compatibility"] == "ok"
+    assert steps["endpoint"] == "ok"
     # OpenCode config written under the real HOME would be intrusive; the
     # flow records the agent result (config_path) -- assert it was attempted
     # and contains no literal upstream secret.
@@ -113,3 +118,8 @@ def test_dry_run_provisions_nothing(tmp_path):
     assert result.steps[-2]["status"] == "dry-run" or any(
         s["status"] == "dry-run" for s in result.steps)
     assert not (tmp_path / "mock-state.json").exists()
+    # Phase 1: dry-run is plan-only -- no persisted config, state planned.
+    assert result.state == "planned"
+    assert not (tmp_path / "config.json").exists()
+    steps = {s["step"]: s["status"] for s in result.steps}
+    assert steps["endpoint"] == "planned"

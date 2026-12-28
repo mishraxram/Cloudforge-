@@ -32,6 +32,17 @@ class AppConfig:
     budget_cap_usd: float = 0.0
     hourly_usd: float = 0.0
     mock: bool = False
+    # Truthful deployment state (Phase 1): planned | provisioning |
+    # instance_created | waiting_for_ssh | bootstrapping |
+    # model_downloading | engine_starting | checking_endpoint | ready |
+    # failed | stopping | stopped | deleting | deleted | unknown.
+    # `ready` is only ever recorded after a real endpoint probe passes.
+    deployment_state: str = "unknown"
+    deployment_detail: str = ""
+    # Exact provider offer/GPU-type id that was reviewed and created.
+    offer_id: str = ""
+    # Epoch seconds when the reviewed quote was fetched (0.0 = unknown).
+    offer_quoted_at: float = 0.0
     updated_at: str = ""
 
     def to_dict(self) -> dict:

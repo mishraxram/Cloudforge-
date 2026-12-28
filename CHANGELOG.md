@@ -8,6 +8,39 @@ All notable changes are documented here. Format follows
 
 ### Added
 
+- Phase 1 truthful deployment (see `docs/IMPLEMENTATION_PLAN.md`):
+  explicit deployment state machine (`planned → … → ready/failed`)
+  persisted in config/dashboard; `ready` requires a real endpoint probe
+  and agents are configured only against a `ready` deployment; exact
+  offer identity (Vast offer id / RunPod catalog GPU-type id) is carried
+  from review to create and revalidated immediately before provisioning
+  (drift/vanish stops the create — no silent substitution); cost
+  estimates break down compute/storage/network/unknowns and state that
+  the budget cap is a client-side estimate ceiling, not a provider
+  invoice limit; a finite budget cap is now required for paid
+  provisioning (advanced `--allow-uncapped-budget` opt-in prints a
+  warning); SSH/tunnel host-key checking is never disabled
+  (`StrictHostKeyChecking=ask` + connect timeout + keepalives);
+  `cloudai status` shows deployment state; `init` exits non-zero on
+  `failed`. RunPod adapter fixes: catalog `id` used for pod creation
+  (display name is not an API id), v2 `cost` field, unified
+  `/pods/{id}/action` lifecycle. 14 new regression tests (63 total).
+- Phase 2 provider/storage/model correctness (see
+  `docs/IMPLEMENTATION_PLAN.md` §0.4): proxy hardening — constant-time
+  token comparison, request-body cap (413), malformed Content-Length
+  rejection (400), concurrency cap (503), upstream idle timeout (502),
+  SSE streaming with clean client-disconnect handling, graceful
+  shutdown, CLI flags `--max-body-mb/--upstream-timeout/--max-inflight`;
+  sanitized RunPod/Vast contract fixtures + tests (malformed, missing
+  fields, HTTP 429, expired quotes; doc URLs/dates in
+  `tests/fixtures/README.md`); per-field spec provenance
+  (provider-reported vs estimated vs unknown) and quote timestamps
+  recorded through config/dashboard, with a 600s quote TTL enforced
+  before provisioning; duplicate-prevention instance reuse on re-runs
+  (`--new-instance` forces fresh) so interrupted deployments recover on
+  the same instance; mock `delete()` of unknown instances now errors.
+  31 new tests (94 total).
+
 - Branch workflow: `all-green` CI gate job (single required status check
   aggregating the full test matrix + shell-syntax), `development`
   integration branch in the CI triggers, `scripts/setup_protection.sh`

@@ -6,11 +6,27 @@ error messages instead of inventing success.
 """
 from __future__ import annotations
 
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
 from ..cost import check_budget
-from ..errors import PaidConfirmationRequired
+from ..errors import PaidConfirmationRequired, ProviderError
+
+# A reviewed price quote is only honoured for this long. After that the
+# offer must be re-fetched and re-reviewed (marketplace prices drift).
+QUOTE_TTL_SECONDS = 600
+
+PROVENANCE_PROVIDER = "provider_reported"
+PROVENANCE_ESTIMATED = "estimated"
+PROVENANCE_UNKNOWN = "unknown"
+
+
+def quote_age_seconds(quoted_at: float, now: float | None = None) -> float:
+    """Age of a quote in seconds (0.0 for 'unknown timestamp')."""
+    if not quoted_at:
+        return 0.0
+    return max(0.0, (time.time() if now is None else now) - quoted_at)
 
 
 @dataclass
@@ -24,6 +40,20 @@ class InstanceSpec:
     hourly_usd: float = 0.0  # filled from the live offer at selection time
     image: str = ""
     name: str = "cloudai-inference"
+    # Exact provider identifier of the offer the user reviewed (Vast offer
+    # id, RunPod GPU-type catalog id). Carried from selection to provision
+    # so the instance created is the instance that was reviewed -- adapters
+    # must revalidate it immediately before create and stop on drift.
+    offer_id: str = ""
+    # When (epoch seconds) the price/hardware quote was fetched from the
+    # provider. 0.0 = unknown. Adapters reject quotes older than
+    # QUOTE_TTL_SECONDS instead of provisioning at a stale price.
+    quoted_at: float = 0.0
+    # Per-field value provenance: gpu_name / gpu_vram_gb / cpu / ram_gb /
+    # disk_gb / hourly_usd -> "provider_reported" | "estimated" | "unknown".
+    # Catalogues that do not publish host CPU/RAM must say "estimated",
+    # never present a placeholder as a provider fact.
+    provenance: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -32,6 +62,8 @@ class Offer:
     provider: str
     notes: str = ""
     offer_id: str = ""  # marketplace offer id (Vast.ai accepts an ask by id)
+    # Epoch seconds when this quote was fetched live from the provider.
+    quoted_at: float = 0.0
 
 
 @dataclass
@@ -80,9 +112,13 @@ class CloudProvider(ABC):
     @abstractmethod
     def provision(self, spec: InstanceSpec, *, confirm_paid: bool = False,
                   budget_cap_usd: float = 0.0,
-                  hours_per_day: float = 24.0) -> Instance:
+                  hours_per_day: float = 24.0,
+                  allow_uncapped: bool = False) -> Instance:
         """Create an instance. MUST raise PaidConfirmationRequired when the
-        spec costs money and confirm_paid is False."""
+        spec costs money and confirm_paid is False, and BudgetExceeded when
+        no finite cap is set (unless allow_uncapped was explicitly chosen).
+        MUST create exactly the offer identified by spec.offer_id after
+        revalidating it -- never silently substitute a different offer."""
 
     @abstractmethod
     def get_instance(self, instance_id: str) -> Instance:
@@ -101,8 +137,14 @@ class CloudProvider(ABC):
         """Destroy an instance. MUST require confirm=True (data loss)."""
 
     def guard_paid(self, spec: InstanceSpec, confirm_paid: bool,
-                   budget_cap_usd: float, hours_per_day: float = 24.0) -> dict:
-        """Shared safety gate used by every real adapter."""
+                   budget_cap_usd: float, hours_per_day: float = 24.0,
+                   *, allow_uncapped: bool = False) -> dict:
+        """Shared safety gate used by every real adapter.
+
+        Requires explicit paid confirmation AND a finite budget cap;
+        uncapped provisioning is only allowed when the caller explicitly
+        chose `allow_uncapped=True` (advanced opt-in).
+        """
         if spec.hourly_usd > 0 and not confirm_paid:
             raise PaidConfirmationRequired(
                 f"{self.info.display_name} instance {spec.gpu_name} costs "
@@ -110,4 +152,23 @@ class CloudProvider(ABC):
                 "confirmation (wizard step 4 asks: 'create paid resources?')."
             )
         return check_budget(spec.hourly_usd, budget_cap_usd,
-                            hours_per_day=hours_per_day)
+                            hours_per_day=hours_per_day,
+                            allow_uncapped=allow_uncapped)
+
+    def check_quote_fresh(self, spec: InstanceSpec,
+                          ttl_seconds: float = QUOTE_TTL_SECONDS) -> None:
+        """Reject an expired price quote before any mutating call.
+
+        A quote with no timestamp (0.0) is not checked here -- adapters
+        revalidate price/identity against the provider immediately before
+        create, which is the stronger guarantee. A timestamped quote older
+        than the TTL must be re-fetched and re-reviewed by the user.
+        """
+        age = quote_age_seconds(spec.quoted_at)
+        if spec.quoted_at and age > ttl_seconds:
+            raise ProviderError(
+                f"{self.info.display_name} price quote for {spec.gpu_name} "
+                f"is expired (fetched {age/60:.1f} min ago, TTL "
+                f"{ttl_seconds/60:.0f} min). Re-run offer selection and "
+                "review the current price; nothing was provisioned."
+            )

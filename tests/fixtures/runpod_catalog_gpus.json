@@ -1,0 +1,26 @@
+{
+  "gpus": [
+    {
+      "id": "NVIDIA GeForce RTX 4090",
+      "name": "RTX 4090",
+      "pool": "ADA_24",
+      "manufacturer": "NVIDIA",
+      "memory": 24,
+      "secure": true,
+      "community": true,
+      "price": {"secure": 0.44, "community": 0.31, "serverless": 1.1},
+      "maxCount": {"secure": 8, "community": 4}
+    },
+    {
+      "id": "NVIDIA A100 80GB PCIe",
+      "name": "A100 80GB",
+      "pool": null,
+      "manufacturer": "NVIDIA",
+      "memory": 80,
+      "secure": true,
+      "community": true,
+      "price": {"secure": 1.89, "community": 1.29, "serverless": 2.4},
+      "maxCount": {"secure": 8, "community": 4}
+    }
+  ]
+}

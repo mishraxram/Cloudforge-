@@ -65,6 +65,10 @@ def make_handler(model_id: str, api_key: str | None = None):
             self.wfile.write(body)
 
         def _send_sse(self, chunks: list[dict]):
+            # Close-delimited stream: HTTP/1.1 without Content-Length or
+            # chunked encoding requires closing after [DONE], otherwise
+            # clients reading to EOF hang on the keep-alive connection.
+            self.close_connection = True
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")

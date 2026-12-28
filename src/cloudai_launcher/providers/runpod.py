@@ -16,12 +16,15 @@ figures in RESEARCH.md are dated examples, not constants.
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 
 from ..credentials import get_secret
 from ..errors import NotAuthenticated, ProviderError
-from .base import CloudProvider, Instance, InstanceSpec, Offer, ProviderInfo
+from .base import (PROVENANCE_ESTIMATED, PROVENANCE_PROVIDER,
+                   PROVENANCE_UNKNOWN, CloudProvider, Instance, InstanceSpec,
+                   Offer, ProviderInfo)
 
 API_BASE = "https://api.runpod.io/v2"
 DEFAULT_IMAGE = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404"
@@ -100,34 +103,108 @@ class RunPodProvider(CloudProvider):
     def list_offers(self, min_vram_gb: float = 0.0,
                     max_hourly_usd: float | None = None) -> list[Offer]:
         catalog = self._request("GET", "/catalog/gpus")
+        if not isinstance(catalog, dict):
+            raise ProviderError(
+                f"Malformed RunPod catalog response (expected object, got "
+                f"{type(catalog).__name__}). Nothing was inferred."
+            )
+        now = time.time()
         offers = []
         for gpu in catalog.get("gpus", []):
+            if not isinstance(gpu, dict):
+                continue
             vram = float(gpu.get("memory", 0) or 0)
             if vram < min_vram_gb:
                 continue
             price = float((gpu.get("price") or {}).get("secure", 0) or 0)
             if max_hourly_usd is not None and price > max_hourly_usd:
                 continue
+            # Provenance: the catalog reports GPU type facts (name, memory,
+            # price) but NOT host CPU/RAM or a disk size -- those below are
+            # planning assumptions and are labelled estimated, never shown
+            # as provider-reported host facts.
+            provenance = {
+                "gpu_name": PROVENANCE_PROVIDER if (gpu.get("name") or gpu.get("id")) else PROVENANCE_UNKNOWN,
+                "gpu_vram_gb": PROVENANCE_PROVIDER if gpu.get("memory") else PROVENANCE_UNKNOWN,
+                "cpu": PROVENANCE_ESTIMATED,
+                "ram_gb": PROVENANCE_ESTIMATED,
+                "disk_gb": PROVENANCE_ESTIMATED,
+                "hourly_usd": PROVENANCE_PROVIDER if (gpu.get("price") or {}).get("secure") else PROVENANCE_UNKNOWN,
+            }
             offers.append(Offer(
+                # gpu_name is the human DISPLAY name ("RTX 4090"); the
+                # catalog `id` ("NVIDIA GeForce RTX 4090") is the API
+                # identifier pod creation requires. They are different
+                # fields -- offer_id/spec.offer_id carries the API id,
+                # gpu_name stays human-readable. (Verified against
+                # docs.runpod.io catalog schema, 2026-12-28.)
                 spec=InstanceSpec(gpu_name=gpu.get("name") or gpu.get("id", ""),
                                   gpu_vram_gb=vram, cpu=8, ram_gb=32.0,
                                   disk_gb=80.0, hourly_usd=price,
-                                  image=DEFAULT_IMAGE),
-                provider=self.name, offer_id=gpu.get("id", ""),
+                                  image=DEFAULT_IMAGE, quoted_at=now,
+                                  provenance=provenance,
+                                  offer_id=gpu.get("id", "")),
+                provider=self.name, offer_id=gpu.get("id", ""), quoted_at=now,
                 notes=f"RunPod secure-cloud list price ${price:.2f}/hr "
                       "(community cloud may differ; fetched live).",
             ))
         offers.sort(key=lambda o: o.spec.hourly_usd)
         return offers
 
+    # Price drift beyond this fraction between review and create stops the
+    # create and demands a fresh review.
+    PRICE_DRIFT_TOLERANCE = 0.05
+
     def provision(self, spec: InstanceSpec, *, confirm_paid: bool = False,
                   budget_cap_usd: float = 0.0,
-                  hours_per_day: float = 24.0) -> Instance:
-        estimate = self.guard_paid(spec, confirm_paid, budget_cap_usd, hours_per_day=hours_per_day)
+                  hours_per_day: float = 24.0,
+                  allow_uncapped: bool = False) -> Instance:
+        """Create a pod of exactly the reviewed GPU type.
+
+        The GPU type is identified by its catalog id (spec.offer_id, e.g.
+        "NVIDIA GeForce RTX 4090") -- NOT by the display name. The type is
+        re-fetched from the catalog immediately before create; a vanished
+        type or a price increase beyond tolerance stops the create.
+        """
+        estimate = self.guard_paid(spec, confirm_paid, budget_cap_usd,
+                                   hours_per_day=hours_per_day,
+                                   allow_uncapped=allow_uncapped)
+        self.check_quote_fresh(spec)
+        gpu_id = spec.offer_id or spec.gpu_name
+        if not gpu_id:
+            raise ProviderError(
+                "No RunPod GPU type selected. Run offer selection first; "
+                "the reviewed catalog id is carried into provision."
+            )
+        try:
+            fresh = self._request("GET", f"/catalog/gpus/{gpu_id}")
+        except ProviderError:
+            fresh = {}
+        fresh_gpu = fresh.get("gpu", fresh) if isinstance(fresh, dict) else {}
+        if not fresh_gpu or str(fresh_gpu.get("id", "")) != gpu_id:
+            # Catalog single-get may be unavailable/older shape; fall back
+            # to checking the id still exists in the list catalog.
+            ids = {o.offer_id for o in self.list_offers()}
+            if gpu_id not in ids:
+                raise ProviderError(
+                    f"RunPod GPU type {gpu_id!r} is no longer in the "
+                    "catalog. Please review GPU types again; nothing was "
+                    "provisioned."
+                )
+        else:
+            fresh_price = float((fresh_gpu.get("price") or {}).get("secure", 0) or 0)
+            if (spec.hourly_usd > 0 and fresh_price > 0
+                    and fresh_price > spec.hourly_usd * (1 + self.PRICE_DRIFT_TOLERANCE)):
+                raise ProviderError(
+                    f"RunPod price for {gpu_id!r} changed since review: "
+                    f"${spec.hourly_usd:.2f}/h reviewed, now "
+                    f"${fresh_price:.2f}/h. Please re-review and confirm; "
+                    "nothing was provisioned."
+                )
         body: dict = {
             "name": spec.name,
             "image": spec.image or DEFAULT_IMAGE,
-            "gpu": {"id": spec.gpu_name, "count": 1,
+            "gpu": {"id": gpu_id, "count": 1,
                     "minRamPerGpu": int(spec.ram_gb),
                     "minVcpuCountPerGpu": int(spec.cpu)},
             "disk": int(spec.disk_gb),
@@ -141,14 +218,18 @@ class RunPodProvider(CloudProvider):
 
     def _to_instance(self, raw: dict) -> Instance:
         pod = raw.get("pod", raw) if isinstance(raw, dict) else {}
+        gpu_obj = pod.get("gpu") if isinstance(pod.get("gpu"), dict) else {}
         return Instance(
             id=str(pod.get("id", "")),
             provider=self.name,
             status=str(pod.get("status") or pod.get("desiredStatus") or "creating").lower(),
             host=str(pod.get("host", "") or ""),
             ssh_port=int(pod.get("sshPort", 22) or 22),
-            hourly_usd=float(pod.get("costPerHr", 0) or 0),
-            gpu_name=str(pod.get("gpuTypeId", "") or pod.get("gpuDisplayName", "") or ""),
+            # v2 reports the billed rate as `cost` (v1's costPerHr is gone);
+            # accept both shapes defensively.
+            hourly_usd=float(pod.get("costPerHr") or pod.get("cost") or 0),
+            gpu_name=str(pod.get("gpuTypeId") or pod.get("gpuDisplayName")
+                         or gpu_obj.get("id") or ""),
             region=str(pod.get("dataCenterId", "") or ""),
             raw=pod if isinstance(pod, dict) else {},
         )
@@ -156,13 +237,17 @@ class RunPodProvider(CloudProvider):
     def get_instance(self, instance_id: str) -> Instance:
         return self._to_instance(self._request("GET", f"/pods/{instance_id}"))
 
-    def start(self, instance_id: str) -> Instance:
-        result = self._request("POST", f"/pods/{instance_id}/start", {})
+    def _action(self, instance_id: str, action: str) -> Instance:
+        """Unified v2 lifecycle endpoint: POST /pods/{id}/action."""
+        result = self._request("POST", f"/pods/{instance_id}/action",
+                               {"action": action})
         return self._to_instance(result) if result else self.get_instance(instance_id)
 
+    def start(self, instance_id: str) -> Instance:
+        return self._action(instance_id, "start")
+
     def stop(self, instance_id: str) -> Instance:
-        result = self._request("POST", f"/pods/{instance_id}/stop", {})
-        return self._to_instance(result) if result else self.get_instance(instance_id)
+        return self._action(instance_id, "stop")
 
     def delete(self, instance_id: str, *, confirm: bool = False) -> None:
         if not confirm:

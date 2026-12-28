@@ -34,7 +34,14 @@ research evidence below remains valid; refreshed Dec-2026 facts are in
 
 | Check | Result |
 |---|---|
-| `python3 -m pytest tests -q` | **49 passed** (units: models/KV-math, budget guards, mock lifecycle persistence, agent merge/backup/secret hygiene, remote-script localhost invariants, tunnel argv validation; E2E: mock provider → mock engine → authenticated proxy → probes → agent config; CLI smoke tests incl. new `agents configure` regression test) |
+| `python3 -m pytest tests -q` | **94 passed** (63 pre-Phase-2 + 13 provider-contract + 9 proxy-hardening + 9 recovery tests; E2E: mock provider → mock engine → authenticated proxy → probes → agent config) |
+| Phase 2 proxy hardening (tests + live smoke) | constant-time token compare, 413 oversized body, 400 bad Content-Length, 503 concurrency cap, 502 upstream timeout, SSE chunk streaming + client-disconnect survival, prompt graceful shutdown — all ✅ (live: no/wrong token 401, right token 200 models+chat+stream) |
+| Phase 2 provider contracts | sanitized RunPod/Vast fixtures (docs retrieved 2026-12-28, URLs in `tests/fixtures/README.md`); malformed/missing-field/429/expired-quote cases pass offline ✅ |
+| Phase 2 provenance + quote TTL | per-field provenance recorded end-to-end (RunPod cpu/ram/disk = estimated); `quoted_at` persisted in config/dashboard/plan; expired quotes (600s TTL) rejected pre-create in all providers ✅ |
+| Phase 2 recovery | interrupted probe/bootstrap runs recover to `ready` on the SAME instance (step `provision: reused`, exactly 1 mock instance); deleted/unknown-status never reused; `--new-instance` forces fresh; failed ≠ ready on repeated failure ✅ |
+| `cloudai init` (mock, no engine listening) | endpoint step `probe-failed`, agents `skipped`, persisted state `instance_created` — no fake `ok`, no agent config touched ✅ |
+| `cloudai init --yes-paid` (mock, **no** `--budget-cap`) | clean refusal: "No finite budget cap set…", no traceback ✅ |
+| `cloudai serve-mock` + `init --agent opencode` (mock) | live probe passes → state `ready`, OpenCode configured, dashboard `deployment_state: ready` ✅ |
 | `cloudai serve-mock` + `test-endpoint --tool-probe --responses-probe --anthropic-probe` | all 6 probes **ok** against the mock server (re-run 2026-12-28 for 0.2.0) |
 | `cloudai init --provider mock --engine mock --model qwen3-coder-30b-a3b-q4_k_m --gpu 4090 --agent opencode --budget-cap 200 --yes-paid --local-port 11435` | provisioned mock instance; **context auto-reduced 32768→16384 with loud `[context-reduced]` step** (0.2.0 fix), endpoint honoured `--local-port 11435`, wrote dashboard + remote script, merged OpenCode config (env-ref key only) |
 | `cloudai agents configure opencode --base-url …/v1 --model …` (fresh HOME) | crashed with AttributeError/TypeError before 0.2.0 (3 latent bugs); now merges `~/.config/opencode/opencode.json` with timestamped backup, env-ref key only ✅ |

@@ -142,6 +142,8 @@ def _setup_request_from_args(args, **overrides) -> SetupRequest:
         model_id=args.model,
         agents=[a.strip() for a in args.agent] if args.agent else [],
         budget_cap_usd=args.budget_cap,
+        allow_uncapped_budget=getattr(args, "allow_uncapped_budget", False),
+        reuse_existing_instance=not getattr(args, "new_instance", False),
         hours_per_day=args.hours_per_day,
         confirm_paid=args.yes_paid,
         mock=args.provider == "mock" or args.engine == "mock",
@@ -163,6 +165,11 @@ def _setup_request_from_args(args, **overrides) -> SetupRequest:
 
 
 def cmd_init(args) -> int:
+    if getattr(args, "allow_uncapped_budget", False):
+        print("WARNING: --allow-uncapped-budget set: paid provisioning will "
+              "proceed WITHOUT a finite budget cap. Marketplace prices can "
+              "drift and storage/network may bill separately; you accept "
+              "unbounded spend. Prefer a finite --budget-cap.", file=sys.stderr)
     result = run_setup(_setup_request_from_args(args))
     print(_fmt_steps(result))
     print(f"\nendpoint (agents): {result.endpoint}")
@@ -178,8 +185,10 @@ def cmd_init(args) -> int:
     if args.json:
         print("\n" + json.dumps({"steps": result.steps, "plan": result.plan,
                                   "agents": result.agent_results,
-                                  "endpoint": result.endpoint}, indent=2))
-    return 0
+                                  "endpoint": result.endpoint,
+                                  "state": result.state}, indent=2))
+    # A failed deployment is a failed command (state persisted for recovery).
+    return 1 if result.state == "failed" else 0
 
 
 def cmd_wizard(args) -> int:
@@ -233,7 +242,10 @@ def cmd_proxy(args) -> int:
         get_secret(args.upstream_key_env) if args.upstream_key_env else None)
     server = serve_proxy(
         args.upstream, args.token, listen_host=args.host, listen_port=args.port,
-        upstream_key=upstream_key, allow_nonlocal_bind=args.i_understand_exposure)
+        upstream_key=upstream_key, allow_nonlocal_bind=args.i_understand_exposure,
+        max_body_bytes=int(getattr(args, "max_body_mb", 32) * 1024 * 1024),
+        upstream_timeout=float(getattr(args, "upstream_timeout", 300.0)),
+        max_inflight=int(getattr(args, "max_inflight", 8)))
     print(f"proxy on http://{args.host}:{args.port} -> {args.upstream}")
     print("Agents use this local URL + the local token; the upstream key is "
           "injected by the proxy and never reaches agent configs.")
@@ -241,6 +253,11 @@ def cmd_proxy(args) -> int:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        # Graceful shutdown: stop accepting new connections; serving
+        # threads are daemons so shutdown() returns promptly on Ctrl-C.
+        server.shutdown()
+        server.server_close()
     return 0
 
 
@@ -270,9 +287,13 @@ def cmd_status(args) -> int:
     print(f"  engine:    {cfg.engine}")
     print(f"  model:     {cfg.model_id}")
     print(f"  endpoint:  {cfg.endpoint}")
+    print(f"  state:     {cfg.deployment_state or 'unknown'}"
+          + (f" -- {cfg.deployment_detail}" if cfg.deployment_detail else ""))
     print(f"  agents:    {', '.join(cfg.agents) or '(none)'}")
+    cap = (f"${cfg.budget_cap_usd:.0f}" if cfg.budget_cap_usd
+           else "none (uncapped opt-in; client-side estimate ceiling only)")
     print(f"  cost:      ${cfg.hourly_usd:.2f}/hr running "
-          f"(~${est['per_day_usd']:.2f} at 8h/day) budget cap ${cfg.budget_cap_usd:.0f}")
+          f"(~${est['per_day_usd']:.2f} at 8h/day) budget cap {cap}")
     print(f"  updated:   {cfg.updated_at}")
     if cfg.instance_id and not cfg.mock:
         try:
@@ -408,12 +429,25 @@ def build_parser() -> argparse.ArgumentParser:
                     help="local tunnel/proxy port agents will use (default 11434; mock demo uses 11435)")
     sp.add_argument("--context", type=int, default=32768,
                     help="assumed context tokens for the VRAM/KV-cache fit check (default 32768)")
-    sp.add_argument("--budget-cap", type=float, default=0.0, help="max USD per 30 days (0 = no cap)")
+    sp.add_argument("--budget-cap", type=float, default=0.0,
+                    help="max USD per 30 days (client-side estimate ceiling, "
+                         "not a provider invoice limit). REQUIRED finite cap "
+                         "for paid provisioning; 0 is refused unless "
+                         "--allow-uncapped-budget is passed")
+    sp.add_argument("--allow-uncapped-budget", action="store_true",
+                    help="ADVANCED: explicitly accept provisioning WITHOUT a "
+                         "finite budget cap (a warning is printed). Prefer "
+                         "a finite --budget-cap.")
     sp.add_argument("--hours-per-day", type=float, default=8.0)
     sp.add_argument("--yes-paid", action="store_true",
                     help="explicitly confirm creating PAID resources")
     sp.add_argument("--dry-run", action="store_true",
                     help="plan + generate remote script only; no provisioning, no agent edits")
+    sp.add_argument("--new-instance", action="store_true",
+                    help="always provision a fresh instance instead of reusing "
+                         "the one recorded in this config dir (default: reuse "
+                         "an existing instance for the same offer, if the "
+                         "provider confirms it still exists)")
     sp.add_argument("--no-agents", action="store_true", help="skip coding-agent configuration")
     sp.add_argument("--force-agent-model", action="store_true")
     sp.add_argument("--ssh-host", default="", help="existing VM host for remote execution")
@@ -457,6 +491,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--upstream-key-env", default=None, help="env var holding the upstream key")
     sp.add_argument("--i-understand-exposure", action="store_true",
                     help="allow non-localhost bind (only behind TLS; see SECURITY.md)")
+    sp.add_argument("--max-body-mb", type=int, default=32,
+                    help="reject request bodies larger than this (MiB, default 32)")
+    sp.add_argument("--upstream-timeout", type=float, default=300.0,
+                    help="upstream per-operation idle timeout in seconds (default 300; "
+                         "streaming chunks reset it)")
+    sp.add_argument("--max-inflight", type=int, default=8,
+                    help="max concurrent in-flight requests; excess gets 503 (default 8)")
     sp.set_defaults(func=cmd_proxy)
 
     sp = sub.add_parser("tunnel", help="SSH tunnel to the remote engine (localhost only)")

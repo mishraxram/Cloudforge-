@@ -16,12 +16,15 @@ Verified against official docs on 2026-12-28 (see RESEARCH.md):
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 
 from ..credentials import get_secret
 from ..errors import NotAuthenticated, ProviderError
-from .base import CloudProvider, Instance, InstanceSpec, Offer, ProviderInfo
+from .base import (PROVENANCE_ESTIMATED, PROVENANCE_PROVIDER,
+                   PROVENANCE_UNKNOWN, CloudProvider, Instance, InstanceSpec,
+                   Offer, ProviderInfo)
 
 API_BASE = "https://console.vast.ai/api/v0"
 DEFAULT_IMAGE = "vastai/base-image:@vastai-automatic-tag"
@@ -110,43 +113,132 @@ class VastProvider(CloudProvider):
         if min_vram_gb:
             body["gpu_ram"] = {"gte": min_vram_gb}
         result = self._request("POST", "/bundles/", body)
+        if not isinstance(result, dict):
+            raise ProviderError(
+                f"Malformed Vast.ai offers response (expected object, got "
+                f"{type(result).__name__}). Nothing was inferred."
+            )
+        now = time.time()
         offers = []
         for raw in result.get("offers", []):
+            if not isinstance(raw, dict):
+                continue
             price = float(raw.get("dph_total", 0) or 0)
             if max_hourly_usd is not None and price > max_hourly_usd:
                 continue
+            spec, provenance = self._spec_from_raw(raw, now)
             offers.append(Offer(
-                spec=InstanceSpec(
-                    gpu_name=str(raw.get("gpu_name", "")).replace("_", " "),
-                    gpu_vram_gb=float(raw.get("gpu_ram", 0) or 0),
-                    cpu=int(raw.get("cpu_cores", 8) or 8),
-                    ram_gb=float(raw.get("cpu_ram", 32) or 32),
-                    disk_gb=80.0, hourly_usd=price, image=DEFAULT_IMAGE),
+                spec=spec,
                 provider=self.name, offer_id=str(raw.get("id", "")),
+                quoted_at=now,
                 notes=f"Vast host offer #{raw.get('id')} reliability="
                       f"{raw.get('reliability')} (fetched live; storage and "
                       "bandwidth billed separately).",
             ))
         return offers
 
+    @staticmethod
+    def _spec_from_raw(raw: dict, now: float) -> tuple[InstanceSpec, dict]:
+        """Build a spec from a raw Vast offer, tracking value provenance.
+
+        Fields the marketplace response actually carries are
+        provider-reported; fallbacks (8 CPU / 32 GB RAM / 80 GB disk) are
+        labelled estimated so nothing guessed is shown as fact.
+        """
+        def pick(key, fallback):
+            value = raw.get(key)
+            return (value, PROVENANCE_PROVIDER) if value else (fallback, PROVENANCE_ESTIMATED)
+
+        cpu_raw, cpu_src = pick("cpu_cores", 8)
+        ram_raw, ram_src = pick("cpu_ram", 32)
+        disk_raw, disk_src = pick("disk_space", 80)
+        provenance = {
+            "gpu_name": PROVENANCE_PROVIDER if raw.get("gpu_name") else PROVENANCE_UNKNOWN,
+            "gpu_vram_gb": PROVENANCE_PROVIDER if raw.get("gpu_ram") else PROVENANCE_UNKNOWN,
+            "cpu": cpu_src,
+            "ram_gb": ram_src,
+            "disk_gb": disk_src,
+            "hourly_usd": PROVENANCE_PROVIDER if raw.get("dph_total") else PROVENANCE_UNKNOWN,
+        }
+        spec = InstanceSpec(
+            gpu_name=str(raw.get("gpu_name", "")).replace("_", " "),
+            gpu_vram_gb=float(raw.get("gpu_ram", 0) or 0),
+            cpu=int(cpu_raw or 8),
+            ram_gb=float(ram_raw or 32),
+            disk_gb=float(disk_raw or 80),
+            hourly_usd=float(raw.get("dph_total", 0) or 0),
+            image=DEFAULT_IMAGE, quoted_at=now, provenance=provenance)
+        return spec, provenance
+
+    def _offer_by_id(self, offer_id: str) -> Offer | None:
+        """Re-fetch one offer by its exact marketplace id (revalidation)."""
+        body = {
+            "id": {"eq": int(offer_id)} if str(offer_id).isdigit() else {"eq": offer_id},
+            "rentable": {"eq": True},
+            "verified": {"eq": True},
+            "limit": 5,
+        }
+        result = self._request("POST", "/bundles/", body)
+        if not isinstance(result, dict):
+            return None
+        now = time.time()
+        for raw in result.get("offers", []):
+            if isinstance(raw, dict) and str(raw.get("id", "")) == str(offer_id):
+                spec, _ = self._spec_from_raw(raw, now)
+                return Offer(
+                    spec=spec,
+                    provider=self.name, offer_id=str(raw.get("id", "")),
+                    quoted_at=now,
+                    notes="Vast offer revalidation fetch (live).",
+                )
+        return None
+
+    # Above this relative price drift between review and create we stop and
+    # demand a fresh review instead of renting a different deal than the
+    # one the user approved.
+    PRICE_DRIFT_TOLERANCE = 0.05
+
     def provision(self, spec: InstanceSpec, *, confirm_paid: bool = False,
                   budget_cap_usd: float = 0.0,
                   offer_id: str | None = None,
-                  hours_per_day: float = 24.0) -> Instance:
-        self.guard_paid(spec, confirm_paid, budget_cap_usd, hours_per_day=hours_per_day)
-        chosen = offer_id
+                  hours_per_day: float = 24.0,
+                  allow_uncapped: bool = False) -> Instance:
+        """Create exactly the offer the user reviewed.
+
+        The offer id (from spec.offer_id or the offer_id kwarg) is
+        REQUIRED: there is deliberately no re-search fallback, because a
+        fresh search silently substitutes a different host/price than the
+        one shown at confirmation time. The offer is re-fetched and
+        revalidated immediately before the create call; if it disappeared
+        or its price drifted beyond tolerance, we stop and ask for a fresh
+        review.
+        """
+        self.guard_paid(spec, confirm_paid, budget_cap_usd,
+                        hours_per_day=hours_per_day, allow_uncapped=allow_uncapped)
+        self.check_quote_fresh(spec)
+        chosen = offer_id or spec.offer_id
         if not chosen:
-            offers = self.list_offers(min_vram_gb=spec.gpu_vram_gb)
-            matching = [o for o in offers
-                        if o.spec.gpu_name.lower() in spec.gpu_name.lower()
-                        or spec.gpu_name.lower() in o.spec.gpu_name.lower()]
-            pool = matching or offers
-            if not pool:
-                raise ProviderError(
-                    "No Vast.ai offers match. Lower the VRAM requirement or "
-                    "wait for capacity; prices/hosts change constantly."
-                )
-            chosen = pool[0].offer_id
+            raise ProviderError(
+                "No exact Vast.ai offer was selected. Run offer selection "
+                "first (the reviewed offer id is carried into provision); "
+                "we never re-search and silently substitute a different "
+                "host/price than the one you approved."
+            )
+        fresh = self._offer_by_id(chosen)
+        if fresh is None:
+            raise ProviderError(
+                f"Vast.ai offer {chosen} is no longer available (rented or "
+                "delisted between review and create). Please review offers "
+                "again and confirm a new selection; nothing was provisioned."
+            )
+        if (spec.hourly_usd > 0
+                and fresh.spec.hourly_usd > spec.hourly_usd * (1 + self.PRICE_DRIFT_TOLERANCE)):
+            raise ProviderError(
+                f"Vast.ai offer {chosen} price changed since review: "
+                f"${spec.hourly_usd:.4f}/h reviewed, now "
+                f"${fresh.spec.hourly_usd:.4f}/h. Please re-review and "
+                "confirm; nothing was provisioned."
+            )
         body = {
             "image": spec.image or DEFAULT_IMAGE,
             "disk": int(spec.disk_gb),

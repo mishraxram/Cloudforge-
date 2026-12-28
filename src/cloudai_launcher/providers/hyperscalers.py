@@ -73,7 +73,8 @@ class _GuidedProvider(CloudProvider):
 
     def provision(self, spec: InstanceSpec, *, confirm_paid: bool = False,
                   budget_cap_usd: float = 0.0,
-                  hours_per_day: float = 24.0) -> Instance:
+                  hours_per_day: float = 24.0,
+                  allow_uncapped: bool = False) -> Instance:
         raise ProviderError(
             f"{self.info.display_name} automated provisioning is GUIDED, not "
             f"automatic, in this MVP.\n{self._provision_guidance(spec)}\n{GUIDANCE_TAIL}"

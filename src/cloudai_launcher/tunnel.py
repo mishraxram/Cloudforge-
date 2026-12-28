@@ -28,7 +28,14 @@ def build_tunnel_command(host: str, ssh_user: str = "ubuntu", ssh_port: int = 22
             raise ValueError(f"{label} out of range: {port}")
     argv = ["ssh", "-N", "-L", f"{local_port}:127.0.0.1:{remote_port}",
             "-o", "ExitOnForwardFailure=yes",
-            "-o", "ServerAliveInterval=30"]
+            # Host-key verification is NEVER disabled: `ask` (openssh
+            # default) prompts on first connect and verifies thereafter;
+            # `yes` requires the key to already be in known_hosts. There
+            # is deliberately no `no` option in this codebase.
+            "-o", "StrictHostKeyChecking=ask",
+            "-o", "ConnectTimeout=15",
+            "-o", "ServerAliveInterval=30",
+            "-o", "ServerAliveCountMax=3"]
     if ssh_port != 22:
         argv += ["-p", str(ssh_port)]
     if identity_file:

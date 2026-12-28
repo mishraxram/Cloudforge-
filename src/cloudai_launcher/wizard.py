@@ -115,9 +115,21 @@ def run_wizard(config_dir: Path | None = None, output_dir: Path | None = None,
                         ("per day", f"${est['per_day_usd']:.2f} ({state['hours_per_day']:g} h/day)"),
                         ("per 30 days", f"${est['per_30_days_usd']:.2f}"),
                         ("basis", est["assumptions"]),
+                        ("note", est["disclaimer"]),
                     ])
-                state["budget_cap_usd"] = ui.ask_float(
-                    "Monthly budget cap USD (0 = no cap)", float(state["budget_cap_usd"]))
+                # A finite budget cap is REQUIRED (client-side estimate
+                # ceiling, not a provider invoice limit). Zero/negative
+                # re-prompts instead of silently meaning "no cap".
+                while True:
+                    state["budget_cap_usd"] = ui.ask_float(
+                        "Monthly budget cap USD (finite cap required)",
+                        float(state["budget_cap_usd"]))
+                    if state["budget_cap_usd"] > 0:
+                        break
+                    ui.warn("a finite positive budget cap is required before "
+                            "any paid provisioning (0 = refused; use the CLI "
+                            "--allow-uncapped-budget opt-in only if you fully "
+                            "accept unbounded spend).")
                 state["hours_per_day"] = ui.ask_float(
                     "Expected hours/day running", float(state["hours_per_day"]))
                 if chosen is not None and state["budget_cap_usd"] > 0:
@@ -224,7 +236,7 @@ def run_wizard(config_dir: Path | None = None, output_dir: Path | None = None,
                     ("model", state["model_id"]),
                     ("machine", state.get("gpu_pick") or "(cheapest fitting)"),
                     ("agents", ", ".join(state["agents"]) or "(none)"),
-                    ("budget cap", f"${state['budget_cap_usd']:.0f}" if state["budget_cap_usd"] else "no cap"),
+                    ("budget cap", f"${state['budget_cap_usd']:.0f}" if state["budget_cap_usd"] else "(unset)"),
                     ("paid resources", "confirmed (mock simulation)" if state["provider_name"] == "mock"
                      else "confirmed" if state["confirm_paid"] else "not confirmed (safe)"),
                     ("remote execute", state["ssh_host"] or "no (script generated only)"),
@@ -259,7 +271,16 @@ def run_wizard(config_dir: Path | None = None, output_dir: Path | None = None,
                     return {"cancelled": True, "error": str(exc)}
                 ui.kv("Setup steps", [(f"[{s['status']}] {s['step']}", s["detail"])
                                      for s in result.steps])
-                ui.ok(f"Setup complete. Agent endpoint: {result.endpoint}")
+                if result.state == "ready":
+                    ui.ok(f"Setup complete. Agent endpoint: {result.endpoint}")
+                else:
+                    # Truthful completion: a constructed URL is not a
+                    # deployment. Agents were NOT configured.
+                    ui.warn(f"Deployment is '{result.state}', not ready"
+                            + (f": {result.state_detail}" if result.state_detail else ""))
+                    ui.info("Start the engine/tunnel, verify with "
+                            "`cloudai test-endpoint`, then re-run "
+                            "`cloudai init` to configure agents.")
                 ui.code_block("Next steps",
                               f"cloudai tunnel --host <ssh-host>   # if remote\n"
                               f"cloudai test-endpoint --base-url {result.endpoint} --model {result.config.model_id if result.config else state['model_id']}\n"
