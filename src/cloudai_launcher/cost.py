@@ -21,7 +21,44 @@ Honesty rules (Phase 1):
 """
 from __future__ import annotations
 
+import math
+
 from .errors import BudgetExceeded
+
+
+def validate_amount(value, name: str, *, allow_none: bool = False,
+                    allow_zero: bool = True) -> float:
+    """Validate a monetary/quantity input; return it as float.
+
+    Review fix (unknown/non-finite pricing): NaN and infinities must never
+    flow into estimates or budget comparisons -- NaN comparisons are all
+    False, which would silently wave an invalid cap or price through.
+    ``None`` means "unknown" and is only acceptable where the caller
+    explicitly allows an unknown bucket. Negative values are rejected.
+    Zero is rejected only when ``allow_zero=False`` (e.g. a budget cap,
+    where 0 is the legacy "unset" sentinel handled by check_budget).
+    """
+    if value is None:
+        if allow_none:
+            return None  # type: ignore[return-value]
+        raise BudgetExceeded(
+            f"Unknown {name}: no value was reported, so it cannot be "
+            "treated as zero-cost. Re-run offer selection to fetch a "
+            "current price; nothing was provisioned."
+        )
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise BudgetExceeded(f"Invalid {name}: {value!r} is not a number.")
+    amount = float(value)
+    if not math.isfinite(amount):
+        raise BudgetExceeded(
+            f"Invalid {name}: {value!r} is not finite (NaN/infinity are "
+            "never valid prices or budget caps)."
+        )
+    if amount < 0:
+        raise BudgetExceeded(f"Invalid {name}: {amount} must not be negative.")
+    if amount == 0 and not allow_zero:
+        raise BudgetExceeded(f"Invalid {name}: must be greater than zero.")
+    return amount
 
 
 def estimate(hourly_usd: float, hours_per_day: float = 24.0, days: int = 30,
@@ -36,6 +73,23 @@ def estimate(hourly_usd: float, hours_per_day: float = 24.0, days: int = 30,
     ``per_30_days_usd``) are kept for backward compatibility and cover
     compute + explicitly reported storage only.
     """
+    # Review fix: validate every monetary input. An unknown (None), NaN,
+    # infinite, or negative price can never become an estimate -- and can
+    # therefore never silently pass a budget check downstream.
+    hourly_usd = validate_amount(hourly_usd, "hourly price")
+    hours_per_day = validate_amount(hours_per_day, "hours per day",
+                                    allow_zero=False)
+    if isinstance(days, bool) or not isinstance(days, (int, float)) \
+            or not math.isfinite(float(days)) or float(days) <= 0:
+        raise BudgetExceeded(f"Invalid days: {days!r} must be a positive number.")
+    days = int(days)
+    storage_usd_per_day = validate_amount(storage_usd_per_day,
+                                          "storage price per day")
+    persistent_storage_usd_per_day = validate_amount(
+        persistent_storage_usd_per_day, "persistent storage price per day",
+        allow_none=True)
+    network_usd_per_day = validate_amount(
+        network_usd_per_day, "network price per day", allow_none=True)
     compute_daily = hourly_usd * hours_per_day
     eph_daily = storage_usd_per_day
     known_daily = compute_daily + eph_daily
@@ -93,6 +147,23 @@ def check_budget(hourly_usd: float, budget_cap_usd: float,
                    storage_usd_per_day=storage_usd_per_day,
                    persistent_storage_usd_per_day=persistent_storage_usd_per_day,
                    network_usd_per_day=network_usd_per_day)
+    # Review fix: a NaN cap would make every comparison False (silently
+    # pass); an infinite cap is an uncapped budget in disguise. Both are
+    # rejected outright -- uncapped provisioning requires the explicit
+    # allow_uncapped opt-in, never a magic float.
+    if budget_cap_usd is not None:
+        if isinstance(budget_cap_usd, bool) \
+                or not isinstance(budget_cap_usd, (int, float)) \
+                or not math.isfinite(float(budget_cap_usd)):
+            raise BudgetExceeded(
+                f"Invalid budget cap: {budget_cap_usd!r}. The cap must be "
+                "a finite number (NaN/infinity are rejected); for genuinely "
+                "uncapped provisioning use the explicit advanced opt-in."
+            )
+        if budget_cap_usd < 0:
+            raise BudgetExceeded(
+                f"Invalid budget cap: {budget_cap_usd} is negative."
+            )
     if budget_cap_usd is None or budget_cap_usd <= 0:
         if not allow_uncapped:
             raise BudgetExceeded(

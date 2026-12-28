@@ -24,7 +24,7 @@ from ..credentials import get_secret
 from ..errors import NotAuthenticated, ProviderError
 from .base import (PROVENANCE_ESTIMATED, PROVENANCE_PROVIDER,
                    PROVENANCE_UNKNOWN, CloudProvider, Instance, InstanceSpec,
-                   Offer, ProviderInfo)
+                   Offer, ProviderInfo, finite_price_or_zero)
 
 API_BASE = "https://console.vast.ai/api/v0"
 DEFAULT_IMAGE = "vastai/base-image:@vastai-automatic-tag"
@@ -123,7 +123,7 @@ class VastProvider(CloudProvider):
         for raw in result.get("offers", []):
             if not isinstance(raw, dict):
                 continue
-            price = float(raw.get("dph_total", 0) or 0)
+            price = finite_price_or_zero(raw.get("dph_total", 0) or 0)
             if max_hourly_usd is not None and price > max_hourly_usd:
                 continue
             spec, provenance = self._spec_from_raw(raw, now)
@@ -166,7 +166,7 @@ class VastProvider(CloudProvider):
             cpu=int(cpu_raw or 8),
             ram_gb=float(ram_raw or 32),
             disk_gb=float(disk_raw or 80),
-            hourly_usd=float(raw.get("dph_total", 0) or 0),
+            hourly_usd=finite_price_or_zero(raw.get("dph_total", 0) or 0),
             image=DEFAULT_IMAGE, quoted_at=now, provenance=provenance)
         return spec, provenance
 
@@ -261,7 +261,7 @@ class VastProvider(CloudProvider):
             status=str(raw.get("actual_status", "unknown")).lower(),
             host=str(raw.get("public_ipaddr", "") or ""),
             ssh_port=int(raw.get("ssh_port", 22) or 22),
-            hourly_usd=float(raw.get("dph_total", 0) or 0),
+            hourly_usd=finite_price_or_zero(raw.get("dph_total", 0) or 0),
             gpu_name=str(raw.get("gpu_name", "")).replace("_", " "),
             gpu_vram_gb=float(raw.get("gpu_ram", 0) or 0),
             raw=raw if isinstance(raw, dict) else {},

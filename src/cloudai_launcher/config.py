@@ -41,6 +41,11 @@ class AppConfig:
     deployment_detail: str = ""
     # Exact provider offer/GPU-type id that was reviewed and created.
     offer_id: str = ""
+    # Previously tracked instances that were superseded (new-instance runs,
+    # offer mismatch, legacy configs without an offer id). They stay tracked
+    # here so a possibly-billable instance is never silently orphaned --
+    # the operator must stop/delete them explicitly in the provider console.
+    previous_instance_ids: list[str] = field(default_factory=list)
     # Epoch seconds when the reviewed quote was fetched (0.0 = unknown).
     offer_quoted_at: float = 0.0
     updated_at: str = ""

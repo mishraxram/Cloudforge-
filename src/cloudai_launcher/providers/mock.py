@@ -27,6 +27,7 @@ MOCK_OFFERS = [
 
 class MockProvider(CloudProvider):
     name = "mock"
+    free_or_simulated = True  # local simulation; prices illustrative only
     info = ProviderInfo(
         name="mock",
         display_name="Mock (local simulation, no cloud account)",

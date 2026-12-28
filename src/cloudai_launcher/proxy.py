@@ -115,6 +115,24 @@ def make_proxy_handler(upstream_base: str, local_token: str,
                 semaphore.release()
 
         def _forward_locked(self, method: str):
+            # Review fix (request framing): chunked Transfer-Encoding is
+            # rejected EXPLICITLY before any body handling. Without this,
+            # a chunked request would be forwarded with an empty body and
+            # its chunk bytes would poison the keep-alive connection
+            # (request smuggling/desync). Duplicate Content-Length fields
+            # are likewise rejected rather than guessed at.
+            transfer_encoding = self.headers.get("Transfer-Encoding", "")
+            if transfer_encoding.strip().lower() not in ("", "identity"):
+                self.close_connection = True
+                self._send_json(
+                    400,
+                    "unsupported Transfer-Encoding (chunked request bodies "
+                    "are not accepted; send Content-Length)")
+                return
+            if len(self.headers.get_all("Content-Length", [])) > 1:
+                self.close_connection = True
+                self._send_json(400, "duplicate Content-Length headers")
+                return
             raw_length = self.headers.get("Content-Length")
             try:
                 length = int(raw_length) if raw_length is not None else 0
@@ -160,43 +178,63 @@ def make_proxy_handler(upstream_base: str, local_token: str,
                     self.close_connection = True
                     self._send_json(502, "upstream unreachable: %s" % str(exc)[:120])
                     return
-                self.send_response(resp.status)
-                for key, value in resp.getheaders():
-                    if key.lower() in _HOP_BY_HOP:
-                        continue
-                    self.send_header(key, value)
-                is_stream = "text/event-stream" in (resp.getheader("Content-Type") or "")
-                upstream_length = resp.getheader("Content-Length")
-                if is_stream:
-                    # Close-delimited SSE: no Content-Length (hop-by-hop
-                    # list already stripped it); client reads until EOF.
+                headers_sent = False
+                try:
+                    self.send_response(resp.status)
+                    for key, value in resp.getheaders():
+                        if key.lower() in _HOP_BY_HOP:
+                            continue
+                        self.send_header(key, value)
+                    is_stream = "text/event-stream" in (resp.getheader("Content-Type") or "")
+                    upstream_length = resp.getheader("Content-Length")
+                    if is_stream:
+                        # Close-delimited SSE: no Content-Length (hop-by-hop
+                        # list already stripped it); client reads until EOF.
+                        self.close_connection = True
+                        self.end_headers()
+                        headers_sent = True
+                        while True:
+                            chunk = resp.read1(8192) if hasattr(resp, "read1") else resp.read(8192)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            self.wfile.flush()
+                    elif upstream_length is not None:
+                        # Known length: stream instead of buffering the body.
+                        # (Content-Length was stripped as hop-by-hop above;
+                        # re-send it so keep-alive clients don't wait for EOF.)
+                        self.send_header("Content-Length", upstream_length)
+                        self.end_headers()
+                        headers_sent = True
+                        remaining = int(upstream_length)
+                        while remaining > 0:
+                            chunk = resp.read(min(8192, remaining))
+                            if not chunk:
+                                break
+                            remaining -= len(chunk)
+                            self.wfile.write(chunk)
+                            self.wfile.flush()
+                    else:
+                        data = resp.read()
+                        self.send_header("Content-Length", str(len(data)))
+                        self.end_headers()
+                        headers_sent = True
+                        self.wfile.write(data)
+                except (OSError, http.client.HTTPException) as exc:
+                    # Review fix: upstream timeout/disconnect DURING the
+                    # body (not just before headers). If nothing was sent
+                    # to the client yet we can still return a clean 502;
+                    # mid-stream the status line is already gone, so the
+                    # only safe move is to close both sides -- which the
+                    # finally below (conn.close) + close_connection do.
+                    # The per-operation socket timeout makes a wedged
+                    # upstream fail within upstream_timeout instead of
+                    # pinning this thread forever.
                     self.close_connection = True
-                    self.end_headers()
-                    while True:
-                        chunk = resp.read1(8192) if hasattr(resp, "read1") else resp.read(8192)
-                        if not chunk:
-                            break
-                        self.wfile.write(chunk)
-                        self.wfile.flush()
-                elif upstream_length is not None:
-                    # Known length: stream instead of buffering the body.
-                    # (Content-Length was stripped as hop-by-hop above;
-                    # re-send it so keep-alive clients don't wait for EOF.)
-                    self.send_header("Content-Length", upstream_length)
-                    self.end_headers()
-                    remaining = int(upstream_length)
-                    while remaining > 0:
-                        chunk = resp.read(min(8192, remaining))
-                        if not chunk:
-                            break
-                        remaining -= len(chunk)
-                        self.wfile.write(chunk)
-                        self.wfile.flush()
-                else:
-                    data = resp.read()
-                    self.send_header("Content-Length", str(len(data)))
-                    self.end_headers()
-                    self.wfile.write(data)
+                    if not headers_sent:
+                        self._send_json(
+                            502, "upstream failed mid-response: %s" % str(exc)[:120])
+                    return
             finally:
                 conn.close()
 

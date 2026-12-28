@@ -6,11 +6,12 @@ error messages instead of inventing success.
 """
 from __future__ import annotations
 
+import math
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
-from ..cost import check_budget
+from ..cost import check_budget, validate_amount
 from ..errors import PaidConfirmationRequired, ProviderError
 
 # A reviewed price quote is only honoured for this long. After that the
@@ -20,6 +21,23 @@ QUOTE_TTL_SECONDS = 600
 PROVENANCE_PROVIDER = "provider_reported"
 PROVENANCE_ESTIMATED = "estimated"
 PROVENANCE_UNKNOWN = "unknown"
+
+
+def finite_price_or_zero(value) -> float:
+    """Parse a provider-reported price defensively.
+
+    JSON parsers accept NaN/Infinity literals, and providers sometimes
+    omit the price field entirely. Both must become 0.0 here ("unknown",
+    provenance will say so) so downstream guards can refuse paid
+    provisioning instead of comparing against NaN (always False) or
+    treating a missing price as free. Negative prices are likewise
+    clamped to the unknown sentinel.
+    """
+    try:
+        price = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return price if (math.isfinite(price) and price > 0) else 0.0
 
 
 def quote_age_seconds(quoted_at: float, now: float | None = None) -> float:
@@ -94,6 +112,11 @@ class ProviderInfo:
 class CloudProvider(ABC):
     name: str = ""
     info: ProviderInfo
+    # True only for local simulations (mock): a reported price of 0 there
+    # is a placeholder the adapter itself replaces from its own catalog.
+    # Real paid providers must NEVER treat an unknown/zero price as
+    # zero-cost (review fix: unknown pricing).
+    free_or_simulated: bool = False
 
     @abstractmethod
     def auth_instructions(self) -> str:
@@ -144,7 +167,26 @@ class CloudProvider(ABC):
         Requires explicit paid confirmation AND a finite budget cap;
         uncapped provisioning is only allowed when the caller explicitly
         chose `allow_uncapped=True` (advanced opt-in).
+
+        Review fix (unknown/non-finite pricing): the hourly price is
+        validated first -- None (unknown), NaN, +/-inf, negative, and (for
+        real paid providers) zero are all refused. An unknown price is
+        never interpreted as zero-cost, so paid confirmation and the cap
+        can never be bypassed by a missing/garbled price field.
         """
+        try:
+            price = validate_amount(spec.hourly_usd, "hourly price")
+        except Exception as exc:  # BudgetExceeded with money-specific text
+            raise ProviderError(
+                f"{self.info.display_name}: refusing to provision -- {exc}"
+            ) from exc
+        if price == 0 and not self.free_or_simulated:
+            raise ProviderError(
+                f"{self.info.display_name}: refusing to provision {spec.gpu_name} "
+                "-- the provider reported no hourly price (unknown billed as "
+                "$0.00/hr). An unknown price is never treated as free; "
+                "re-run offer selection to fetch a current price."
+            )
         if spec.hourly_usd > 0 and not confirm_paid:
             raise PaidConfirmationRequired(
                 f"{self.info.display_name} instance {spec.gpu_name} costs "

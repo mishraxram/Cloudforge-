@@ -18,13 +18,14 @@ from __future__ import annotations
 import json
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from ..credentials import get_secret
 from ..errors import NotAuthenticated, ProviderError
 from .base import (PROVENANCE_ESTIMATED, PROVENANCE_PROVIDER,
                    PROVENANCE_UNKNOWN, CloudProvider, Instance, InstanceSpec,
-                   Offer, ProviderInfo)
+                   Offer, ProviderInfo, finite_price_or_zero)
 
 API_BASE = "https://api.runpod.io/v2"
 DEFAULT_IMAGE = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404"
@@ -48,6 +49,17 @@ class RunPodProvider(CloudProvider):
         self.timeout = timeout
 
     # -- transport ------------------------------------------------------------
+    @staticmethod
+    def _quoted(segment: str) -> str:
+        """URL-encode one path segment.
+
+        Review fix: RunPod GPU-type ids contain spaces and punctuation
+        (e.g. "NVIDIA GeForce RTX 4090"); inserting them raw into a URL
+        path produces an invalid/misrouted request. Every identifier
+        interpolated into a path goes through here.
+        """
+        return urllib.parse.quote(str(segment), safe="")
+
     def _key(self) -> str:
         key = self._api_key or get_secret("RUNPOD_API_KEY")
         if not key:
@@ -116,7 +128,7 @@ class RunPodProvider(CloudProvider):
             vram = float(gpu.get("memory", 0) or 0)
             if vram < min_vram_gb:
                 continue
-            price = float((gpu.get("price") or {}).get("secure", 0) or 0)
+            price = finite_price_or_zero((gpu.get("price") or {}).get("secure", 0) or 0)
             if max_hourly_usd is not None and price > max_hourly_usd:
                 continue
             # Provenance: the catalog reports GPU type facts (name, memory,
@@ -176,31 +188,7 @@ class RunPodProvider(CloudProvider):
                 "No RunPod GPU type selected. Run offer selection first; "
                 "the reviewed catalog id is carried into provision."
             )
-        try:
-            fresh = self._request("GET", f"/catalog/gpus/{gpu_id}")
-        except ProviderError:
-            fresh = {}
-        fresh_gpu = fresh.get("gpu", fresh) if isinstance(fresh, dict) else {}
-        if not fresh_gpu or str(fresh_gpu.get("id", "")) != gpu_id:
-            # Catalog single-get may be unavailable/older shape; fall back
-            # to checking the id still exists in the list catalog.
-            ids = {o.offer_id for o in self.list_offers()}
-            if gpu_id not in ids:
-                raise ProviderError(
-                    f"RunPod GPU type {gpu_id!r} is no longer in the "
-                    "catalog. Please review GPU types again; nothing was "
-                    "provisioned."
-                )
-        else:
-            fresh_price = float((fresh_gpu.get("price") or {}).get("secure", 0) or 0)
-            if (spec.hourly_usd > 0 and fresh_price > 0
-                    and fresh_price > spec.hourly_usd * (1 + self.PRICE_DRIFT_TOLERANCE)):
-                raise ProviderError(
-                    f"RunPod price for {gpu_id!r} changed since review: "
-                    f"${spec.hourly_usd:.2f}/h reviewed, now "
-                    f"${fresh_price:.2f}/h. Please re-review and confirm; "
-                    "nothing was provisioned."
-                )
+        self._revalidate_gpu(gpu_id, spec)
         body: dict = {
             "name": spec.name,
             "image": spec.image or DEFAULT_IMAGE,
@@ -216,6 +204,56 @@ class RunPodProvider(CloudProvider):
         instance.hourly_usd = spec.hourly_usd
         return instance
 
+    def _revalidate_gpu(self, gpu_id: str, spec: InstanceSpec) -> float:
+        """Re-fetch the exact GPU type and its current price pre-create.
+
+        Review fix: validation applies identically to the direct
+        single-get and the catalog fallback (previously the fallback
+        skipped the price check entirely), the returned identity must
+        match the requested catalog id exactly, a missing/non-finite
+        price is rejected, and drift beyond tolerance stops the create.
+        Nothing is ever silently substituted.
+        """
+        fresh_price: float | None = None
+        identity_ok = False
+        try:
+            fresh = self._request("GET", f"/catalog/gpus/{self._quoted(gpu_id)}")
+        except ProviderError:
+            fresh = {}
+        fresh_gpu = fresh.get("gpu", fresh) if isinstance(fresh, dict) else {}
+        if isinstance(fresh_gpu, dict) and str(fresh_gpu.get("id", "")) == gpu_id:
+            identity_ok = True
+            fresh_price = finite_price_or_zero(
+                (fresh_gpu.get("price") or {}).get("secure", 0) or 0)
+        if not identity_ok or not fresh_price:
+            # Single-get unavailable, identity mismatch, or price missing:
+            # fall back to the list catalog -- but only an EXACT id match
+            # counts, and its price gets the same validation below.
+            match = [o for o in self.list_offers() if o.offer_id == gpu_id]
+            if not match:
+                raise ProviderError(
+                    f"RunPod GPU type {gpu_id!r} is no longer in the "
+                    "catalog (or its identity changed). Please review GPU "
+                    "types again; nothing was provisioned."
+                )
+            identity_ok = True
+            fresh_price = match[0].spec.hourly_usd
+        if not fresh_price or fresh_price <= 0:
+            raise ProviderError(
+                f"RunPod reported no usable price for {gpu_id!r} (missing/"
+                "non-finite). An unknown price is never treated as free; "
+                "re-run offer selection; nothing was provisioned."
+            )
+        reviewed = spec.hourly_usd
+        if fresh_price > reviewed * (1 + self.PRICE_DRIFT_TOLERANCE):
+            raise ProviderError(
+                f"RunPod price for {gpu_id!r} changed since review: "
+                f"${reviewed:.2f}/h reviewed, now "
+                f"${fresh_price:.2f}/h. Please re-review and confirm; "
+                "nothing was provisioned."
+            )
+        return fresh_price
+
     def _to_instance(self, raw: dict) -> Instance:
         pod = raw.get("pod", raw) if isinstance(raw, dict) else {}
         gpu_obj = pod.get("gpu") if isinstance(pod.get("gpu"), dict) else {}
@@ -227,7 +265,7 @@ class RunPodProvider(CloudProvider):
             ssh_port=int(pod.get("sshPort", 22) or 22),
             # v2 reports the billed rate as `cost` (v1's costPerHr is gone);
             # accept both shapes defensively.
-            hourly_usd=float(pod.get("costPerHr") or pod.get("cost") or 0),
+            hourly_usd=finite_price_or_zero(pod.get("costPerHr") or pod.get("cost") or 0),
             gpu_name=str(pod.get("gpuTypeId") or pod.get("gpuDisplayName")
                          or gpu_obj.get("id") or ""),
             region=str(pod.get("dataCenterId", "") or ""),
@@ -235,12 +273,14 @@ class RunPodProvider(CloudProvider):
         )
 
     def get_instance(self, instance_id: str) -> Instance:
-        return self._to_instance(self._request("GET", f"/pods/{instance_id}"))
+        return self._to_instance(
+            self._request("GET", f"/pods/{self._quoted(instance_id)}"))
 
     def _action(self, instance_id: str, action: str) -> Instance:
         """Unified v2 lifecycle endpoint: POST /pods/{id}/action."""
-        result = self._request("POST", f"/pods/{instance_id}/action",
-                               {"action": action})
+        result = self._request(
+            "POST", f"/pods/{self._quoted(instance_id)}/action",
+            {"action": action})
         return self._to_instance(result) if result else self.get_instance(instance_id)
 
     def start(self, instance_id: str) -> Instance:
@@ -252,4 +292,4 @@ class RunPodProvider(CloudProvider):
     def delete(self, instance_id: str, *, confirm: bool = False) -> None:
         if not confirm:
             raise ProviderError("delete requires confirm=True")
-        self._request("DELETE", f"/pods/{instance_id}")
+        self._request("DELETE", f"/pods/{self._quoted(instance_id)}")

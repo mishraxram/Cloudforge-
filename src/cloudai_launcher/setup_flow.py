@@ -261,6 +261,7 @@ def run_setup(req: SetupRequest) -> SetupResult:
     # STEP 5 -- provision (guarded) ; STEP 6/7 script always generated
     instance_host = ""
     instance_id = ""
+    previous_ids: list[str] = []  # superseded instances kept tracked (review fix)
     hourly = chosen_spec.hourly_usd if chosen_spec else 0.0
     if chosen_spec is not None and not req.dry_run:
         if provider.name in ("gcp", "oci", "aws"):
@@ -269,29 +270,83 @@ def run_setup(req: SetupRequest) -> SetupResult:
                 "Guided provider: create the VM in the console/CLI, then "
                 "re-run with --ssh-host. " + provider.auth_instructions())
         else:
+            # Review fix (recovery): reuse ONLY on an exact provider+offer
+            # identity match. A missing legacy offer id is NOT a match --
+            # we cannot prove the old instance is the reviewed offer. And
+            # whenever we do NOT reuse a still-tracked previous instance
+            # (--new-instance, mismatch, legacy config, unconfirmable),
+            # its id is preserved in config.previous_instance_ids so a
+            # potentially billable instance is never silently orphaned.
+            existing = load_config(config_dir)
+            previous_ids = list(existing.previous_instance_ids or [])
+            preserved_previous = False
+
+            def _preserve_previous(reason: str) -> None:
+                nonlocal preserved_previous
+                pid = existing.instance_id
+                if pid and pid not in previous_ids:
+                    previous_ids.append(pid)
+                    preserved_previous = True
+                    result.record(
+                        "provision", "previous-instance-preserved",
+                        f"previous instance {pid} ({reason}) is preserved in "
+                        "config.previous_instance_ids; it may still bill -- "
+                        "stop/delete it in the provider console if unintended")
+
             reused = None
-            if req.reuse_existing_instance:
-                # Duplicate prevention / interrupted-run recovery: a
-                # previous run in this config dir may already have created
-                # the instance for this exact offer. Reuse it if the
-                # provider confirms it still exists (never for
-                # deleted/errored resources); otherwise fall through to a
-                # fresh, guarded provision.
-                existing = load_config(config_dir)
-                if (existing.instance_id
-                        and existing.provider == req.provider_name
-                        and existing.deployment_state != "deleted"
-                        and (not chosen_spec.offer_id
-                             or not existing.offer_id
-                             or existing.offer_id == chosen_spec.offer_id)):
+            same_provider = bool(existing.instance_id
+                                 and existing.provider == req.provider_name)
+            exact_match = bool(existing.offer_id and chosen_spec.offer_id
+                               and existing.offer_id == chosen_spec.offer_id)
+            _TERMINAL = ("deleted", "terminated", "error")
+            _STOPPED = ("stopped", "exited", "shutdown", "suspended", "off")
+            if same_provider and existing.deployment_state != "deleted":
+                if req.reuse_existing_instance and exact_match:
                     try:
                         candidate = provider.get_instance(existing.instance_id)
                     except Exception:
                         candidate = None
-                    if (candidate is not None
-                            and candidate.status.lower()
-                            not in ("deleted", "terminated", "error")):
-                        reused = candidate
+                    if candidate is not None:
+                        status = (candidate.status or "").lower()
+                        if status in _STOPPED:
+                            # Explicitly start + verify, or refuse reuse.
+                            try:
+                                provider.start(candidate.id)
+                                candidate = provider.get_instance(candidate.id)
+                                status = (candidate.status or "").lower()
+                            except Exception:
+                                candidate = None
+                        if candidate is not None and status not in _TERMINAL \
+                                and status not in _STOPPED:
+                            reused = candidate
+                        elif candidate is not None:
+                            result.record(
+                                "provision", "reuse-refused",
+                                f"existing instance {candidate.id} status="
+                                f"{candidate.status!r} could not be verified "
+                                "running; not reusing it")
+                if reused is None:
+                    # Not reusing: preserve tracking unless the previous
+                    # instance is confirmably gone (candidate was fetched
+                    # and terminal) -- a gone instance cannot bill.
+                    confirmably_gone = False
+                    if req.reuse_existing_instance and exact_match:
+                        try:
+                            probe = provider.get_instance(existing.instance_id)
+                            confirmably_gone = \
+                                (probe.status or "").lower() in _TERMINAL
+                        except Exception:
+                            confirmably_gone = False
+                    if not confirmably_gone:
+                        if not req.reuse_existing_instance:
+                            reason = "--new-instance requested"
+                        elif not existing.offer_id or not chosen_spec.offer_id:
+                            reason = "legacy config without exact offer id"
+                        elif not exact_match:
+                            reason = "offer changed since previous run"
+                        else:
+                            reason = "previous instance not confirmable as running"
+                        _preserve_previous(reason)
             if reused is not None:
                 instance_id = reused.id
                 instance_host = reused.host
@@ -503,6 +558,7 @@ def run_setup(req: SetupRequest) -> SetupResult:
         deployment_state=result.state, deployment_detail=result.state_detail,
         offer_id=chosen_spec.offer_id if chosen_spec else "",
         offer_quoted_at=chosen_spec.quoted_at if chosen_spec else 0.0,
+        previous_instance_ids=list(previous_ids),
     )
     if not req.dry_run:
         save_config(cfg, config_dir)
