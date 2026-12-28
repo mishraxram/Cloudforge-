@@ -61,6 +61,40 @@ showed ids not display names; Codex warning wording; Qwen3-Coder 24 GB
 fit claim corrected with KV math; provider budget guard now respects
 `--hours-per-day`; `--context`/`--local-port` exposed on `init`.
 
+## Real SSH transport validation + provider storage research (2026-12-28)
+
+Transport is now validated against a **real local OpenSSH daemon**
+(loopback-only hermetic harness, test-only keys, fingerprint-verified
+known_hosts; skips cleanly where sshd is unavailable):
+
+- `SSHExecutor` + tunnel: remote execution, exit-code propagation,
+  UTF-8 stdout/stderr separation, safe quoting round-trip, bounded
+  timeout + recovery, host-key mismatch rejection, unknown-host
+  fail-closed (`ask`+BatchMode) and `accept-new` onboarding, closed-port
+  failure → recovery, wrong-key denial without secret leakage.
+  `strict_host_key_checking="no"` is now rejected by construction in
+  both `SSHExecutor` and `build_tunnel_command`; explicit
+  `known_hosts_file` pinning supported.
+- Real `-L` tunnel to a loopback mock inference server: `/v1/models`
+  and chat through the forward, 401-without-token / 200-with-token,
+  serving report through the tunnel, fake agent process reaching the
+  endpoint through the tunnel, termination closes the local port.
+  **Levels kept separate:** transport = real SSH; inference = mock
+  server; no real model/agent compatibility claimed.
+
+Provider storage research (official docs fetched 2026-12-28,
+`docs/STORAGE_PROVIDERS.md`): RunPod network volumes (v2 list/create/
+delete, $0.09/GB/mo STANDARD billed hourly from creation, increase-only
+size, Secure-Cloud attach at `/workspace`) and Vast local volumes
+(machine-bound, offer-priced, attach at instance creation via
+`volume_info`, delete only when unused). Adapters now implement
+**read-only listing** from the documented shapes (offline fixtures in
+`tests/fixtures/`) and RunPod's documented estimate; **every billable
+create/attach/detach/delete remains disabled** and makes zero HTTP
+calls (asserted). No real credentials used. Suite: **257 passed**
+(local Linux; Windows/macOS via CI matrix when pushed — sshd-dependent
+tests skip cleanly there if unavailable).
+
 ## Remote engine + model lifecycle (mock-first, 2026-12-28)
 
 Central workflow completed end-to-end **in simulation** (no real cloud

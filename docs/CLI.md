@@ -128,8 +128,11 @@ capability map.
 - `storage list|create|delete --provider P [--size-gb N --purpose
   model_weights|model_cache|workspace|checkpoints|logs] [--yes]` —
   provider-neutral persistent volumes. Only providers whose adapter
-  implements storage support this (currently the mock simulator); others
-  say so honestly instead of faking volumes. Delete destroys the volume
+  implements storage support this (currently the mock simulator; RunPod
+  network volumes and Vast local volumes support READ-ONLY listing with
+  real credentials -- see docs/STORAGE_PROVIDERS.md -- while
+  create/attach/delete stay disabled and refuse cleanly); others say so
+  honestly instead of faking volumes. Delete destroys the volume
   AND its data and requires `--yes`; deleting compute never deletes a
   volume. `init --persistent-storage-gb N --storage-purpose P` creates
   and attaches one during setup where supported.

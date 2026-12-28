@@ -7,6 +7,13 @@ All notable changes are documented here. Format follows
 ## [Unreleased]
 
 ### Added
+- Real SSH transport validation: hermetic localhost-sshd harness (`tests/ssh_harness.py`) + integration tests for execution/exit-codes/UTF-8/timeout/quoting/host-key onboarding & mismatch/recovery, and real `-L` tunnel tests (auth, forwarding, fake agent through tunnel, termination cleanup). Inference behind the tunnel stays the mock server — labelled as such.
+- `SSHExecutor`/`build_tunnel_command`: explicit `known_hosts_file` pinning; `StrictHostKeyChecking=no` rejected by construction (ask/yes/accept-new only); BatchMode option (fail-closed `ask` for automation).
+
+### Changed
+- Provider storage: RunPod network-volume + Vast local-volume READ-ONLY listing implemented from documented API shapes (offline fixtures); RunPod estimate uses documented $0.09/GB/mo STANDARD rate. Create/attach/detach/delete remain disabled (zero HTTP calls) pending live-verification gate — see `docs/STORAGE_PROVIDERS.md`.
+
+### Added
 - Remote engine + model lifecycle (mock-first): `RemoteExecutor` (SSH with host-key checking always on + labelled `SimulatedRemote`), engine install/start/stop/restart/health/version/models/logs/diagnose, model resource gate → download to remote persistent storage → checksum verify → remove/reload/inspect. Verified-evidence reporting only.
 - `health.serving_report`: Chat Completions / Responses / Anthropic Messages results kept strictly separate with per-agent compatibility.
 - CLI: `engine …`, `remote-model …`, `mock-lifecycle` (13-stage mock E2E with `--fail-at` injection), `init --simulate-remote/--remote-dest` on both entry points.

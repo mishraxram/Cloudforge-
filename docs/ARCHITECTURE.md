@@ -107,6 +107,23 @@ whole chain as a labelled 13-stage mock E2E with per-stage failure
 injection. Serving compatibility (`health.serving_report`) keeps Chat
 Completions / Responses / Anthropic Messages results strictly separate.
 
+## Transport validation levels (honest labels)
+
+Three different evidence levels exist in this codebase — never conflate them:
+
+1. **Real SSH transport** — `SSHExecutor` and the `-L` tunnel validated
+   against a genuine local OpenSSH daemon (`tests/ssh_harness.py`):
+   execution, exit codes, UTF-8, timeouts, quoting, host-key
+   seeding/verification/mismatch/onboarding, connection-failure
+   recovery, forwarding, auth, termination cleanup. Loopback only.
+2. **Simulated inference** — the HTTP endpoint behind the tunnel in
+   tests is the local mock server (`mock_server.py`); lifecycle state
+   on the "remote" is `SimulatedRemote`. Fake-agent launches prove
+   process plumbing, not agent compatibility.
+3. **Real model inference / real cloud** — NOT exercised (zero-cost
+   policy). No claim is made from levels 1–2 about live providers,
+   GPUs, or engines on real VMs.
+
 ## Known limitations (honest list)
 
 - Hyperscaler provisioning is guided, not automated (quota/billing reality).
