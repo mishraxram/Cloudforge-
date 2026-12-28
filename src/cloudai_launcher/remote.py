@@ -85,6 +85,13 @@ def _fake_size_gb(key: str) -> float:
 # ===================================================================== SSH
 _STRICT_MODES = ("ask", "yes", "accept-new")
 
+#: CloudForge host-key modes -> OpenSSH values (mirror of tunnel.py).
+#: "verified" (== OpenSSH "yes") requires a pinned key -- pin one via
+#: the fingerprint trust workflow (`cloudforge ssh trust`). "accept-new"
+#: is trust-on-first-use only and never counts as verified.
+_STRICT_HOST_KEY_MODES = {"verified": "yes", "yes": "yes", "ask": "ask",
+                          "accept-new": "accept-new"}
+
 
 class SSHExecutor:
     """Real remote execution over SSH. Host-key checking stays on."""
@@ -96,16 +103,19 @@ class SSHExecutor:
                  strict_host_key_checking: str = "ask",
                  batch_mode: bool = False):
         _validate_target(host, user)
-        if strict_host_key_checking not in _STRICT_MODES:
+        _mode = _STRICT_HOST_KEY_MODES.get(strict_host_key_checking or "")
+        if _mode is None:
             raise ValueError(
                 f"Refusing StrictHostKeyChecking={strict_host_key_checking!r}: "
-                "host-key verification must stay enabled (ask/yes/accept-new)")
+                "host-key verification must stay enabled (verified/yes/ask/"
+                "accept-new); 'no' is forbidden and accept-new is TOFU, "
+                "not verification")
         self.host, self.user, self.port = host, user, int(port)
         self.identity_file = identity_file
         self.connect_timeout = int(connect_timeout)
         self.timeout = float(timeout)
         self.known_hosts_file = known_hosts_file
-        self.strict_host_key_checking = strict_host_key_checking
+        self.strict_host_key_checking = _mode
         self.batch_mode = bool(batch_mode)
 
     def build_argv(self, command: str) -> list[str]:

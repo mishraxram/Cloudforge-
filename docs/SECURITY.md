@@ -34,6 +34,20 @@ depth still wins: firewall allows SSH only, engine on loopback, tunnel/proxy
 in front. The generated `remote-setup.sh` enforces exactly this and tests
 assert no `0.0.0.0` engine bind is produced.
 
+## SSH host-key trust (fingerprint verification, not TOFU)
+
+`StrictHostKeyChecking=accept-new` is trust-on-first-use: OpenSSH records
+whatever key is presented with no independent check. CloudForge therefore
+never reports an `accept-new`-onboarded host as verified. The verified
+path is explicit (`cloudforge ssh fingerprint` -> compare the SHA256
+fingerprint with the provider console out-of-band -> `cloudforge ssh trust
+--fingerprint SHA256:...`), which pins the key into CloudForge's own pin
+file (0600) plus a verified registry; later SSH/tunnel use then enforces
+the pin with `StrictHostKeyChecking=yes` and fails closed on any change.
+Re-pinning a different key is refused (possible MITM/rekey). Details:
+`docs/FREE_TIER.md`. `StrictHostKeyChecking=no` is rejected by construction
+in both the executor and the tunnel builder.
+
 ## Secrets handling
 
 - Resolution order: environment → OS keyring (optional `keyring` pkg) →

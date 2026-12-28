@@ -7,6 +7,10 @@ All notable changes are documented here. Format follows
 ## [Unreleased]
 
 ### Added
+- Free-only cloud discovery (`docs/FREE_TIER.md`): provider free-tier capability/eligibility model with FREE / FREE WITH LIMITS / TRIAL-CREDIT / PAID / EXCLUDED categories (`free_tier.py`, mirrored on `ProviderInfo.free_category`); strict `--free-only` policy on `init`/`providers` (both CLIs) refusing paid/trial/excluded/unknown providers, priced offers, and paid storage before provisioning; Oracle Always Free guided onboarding (home region, A1 capacity retries without PAYG upgrade, idle-reclamation warning, 200 GB pool); ARM64-aware engine architecture declarations (Ollama/llama.cpp/vLLM have ARM64 builds; SGLang experimental, LM Studio llmster ARM64 unverified) + `models recommend --arch`; HF ZeroGPU evaluated as shared-inference (not an SSH VM), Google Colab explicitly EXCLUDED. Offline fixtures from official docs (2026-12-28) in `tests/fixtures/`.
+- SSH host-key trust workflow (security review): `ssh fingerprint|trust|status` on both CLIs. `accept-new` is trust-on-first-use ONLY and never counts as verified; a host is VERIFIED only after out-of-band SHA256 fingerprint comparison and explicit pinning (`tunnel.trust_host` + verified registry). Mode alias `verified` -> OpenSSH `yes` enforced against the pin file (executor auto-upgrades verified hosts); mismatched fingerprints and different-key re-pins are refused. Inference remains loopback-only by default.
+
+### Added
 - Real SSH transport validation: hermetic localhost-sshd harness (`tests/ssh_harness.py`) + integration tests for execution/exit-codes/UTF-8/timeout/quoting/host-key onboarding & mismatch/recovery, and real `-L` tunnel tests (auth, forwarding, fake agent through tunnel, termination cleanup). Inference behind the tunnel stays the mock server — labelled as such.
 - `SSHExecutor`/`build_tunnel_command`: explicit `known_hosts_file` pinning; `StrictHostKeyChecking=no` rejected by construction (ask/yes/accept-new only); BatchMode option (fail-closed `ask` for automation).
 

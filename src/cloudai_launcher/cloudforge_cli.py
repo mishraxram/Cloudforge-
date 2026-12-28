@@ -109,9 +109,11 @@ def build_app():
         _run(_cli.cmd_doctor, SimpleNamespace(config_dir=config_dir))
 
     @app.command()
-    def providers(config_dir: str = typer.Option(None, "--config-dir")):
+    def providers(config_dir: str = typer.Option(None, "--config-dir"),
+                  free_only: bool = typer.Option(False, "--free-only")):
         """Compare cloud providers honestly."""
-        _run(_cli.cmd_providers, SimpleNamespace(config_dir=config_dir))
+        _run(_cli.cmd_providers, SimpleNamespace(config_dir=config_dir,
+                                                 free_only=free_only))
 
     @app.command()
     def engines():
@@ -166,6 +168,10 @@ def build_app():
         hours_per_day: float = typer.Option(8.0),
         yes_paid: bool = typer.Option(False, "--yes-paid",
                                       help="Explicitly confirm creating PAID resources."),
+        free_only: bool = typer.Option(
+            False, "--free-only",
+            help="Strict policy: refuse PAID/TRIAL_CREDIT providers, priced "
+                 "offers, and storage beyond the free entitlement."),
         dry_run: bool = typer.Option(False, "--dry-run",
                                      help="Plan only; no provisioning, no agent edits."),
         new_instance: bool = typer.Option(
@@ -198,6 +204,7 @@ def build_app():
             context=context, budget_cap=budget_cap,
             allow_uncapped_budget=allow_uncapped_budget,
             hours_per_day=hours_per_day, yes_paid=yes_paid, dry_run=dry_run,
+            free_only=free_only,
             new_instance=new_instance, no_agents=no_agents,
             persistent_storage_gb=persistent_storage_gb,
             storage_purpose=storage_purpose,
@@ -277,13 +284,17 @@ def build_app():
         remote_port: int = typer.Option(11434, "--remote-port"),
         local_port: int = typer.Option(11434, "--local-port"),
         identity: str = typer.Option(None),
+        strict_host_key_checking: str = typer.Option("ask", "--strict-host-key-checking"),
+        known_hosts_file: str = typer.Option(None, "--known-hosts-file"),
         print_only: bool = typer.Option(False, "--print-only"),
     ):
         """SSH tunnel to the remote engine (localhost only)."""
         _run(_cli.cmd_tunnel, SimpleNamespace(
             host=host, ssh_user=ssh_user, ssh_port=ssh_port,
             remote_port=remote_port, local_port=local_port,
-            identity=identity, print_only=print_only))
+            identity=identity, print_only=print_only,
+            strict_host_key_checking=strict_host_key_checking,
+            known_hosts_file=known_hosts_file))
 
     @app.command(context_settings={"allow_extra_args": True,
                                    "ignore_unknown_options": True})
@@ -350,7 +361,7 @@ def build_app():
     def _models_ns(**kw):
         base = dict(models_cmd=None, tag=None, query=None, model_id=None,
                     gpu="custom", vram=24.0, ram=32.0, disk=100.0,
-                    quant=None, context=None)
+                    quant=None, context=None, arch="")
         base.update(kw)
         return SimpleNamespace(**base)
 
@@ -391,13 +402,49 @@ def build_app():
         ram: float = typer.Option(32.0),
         disk: float = typer.Option(100.0),
         tag: str = typer.Option("coding"),
+        arch: str = typer.Option("", "--arch"),
     ):
         """Recommend models that fit this machine."""
         _run(_cli.cmd_models, _models_ns(
             models_cmd="recommend", gpu=gpu, vram=vram, ram=ram,
-            disk=disk, tag=tag))
+            disk=disk, tag=tag, arch=arch))
 
     app.add_typer(models_app, name="models")
+
+    # -- ssh trust sub-app ------------------------------------------------
+    ssh_app = typer.Typer(
+        help="SSH host-key fingerprint trust workflow (explicit "
+             "verification, not trust-on-first-use).")
+
+    @ssh_app.command()
+    def fingerprint(host: str = typer.Option(...),
+                    ssh_port: int = typer.Option(22, "--ssh-port"),
+                    known_hosts_file: str = typer.Option(None, "--known-hosts-file")):
+        """Fetch host key + SHA256 fingerprint (compare out-of-band)."""
+        _run(_cli.cmd_ssh, SimpleNamespace(
+            ssh_cmd="fingerprint", host=host, ssh_port=ssh_port,
+            known_hosts_file=known_hosts_file))
+
+    @ssh_app.command()
+    def trust(host: str = typer.Option(...),
+              ssh_port: int = typer.Option(22, "--ssh-port"),
+              fingerprint: str = typer.Option(None, "--fingerprint"),
+              known_hosts_file: str = typer.Option(None, "--known-hosts-file")):
+        """Pin a host key AFTER verifying its fingerprint out-of-band."""
+        _run(_cli.cmd_ssh, SimpleNamespace(
+            ssh_cmd="trust", host=host, ssh_port=ssh_port,
+            fingerprint=fingerprint, known_hosts_file=known_hosts_file))
+
+    @ssh_app.command()
+    def status(host: str = typer.Option(...),
+               ssh_port: int = typer.Option(22, "--ssh-port"),
+               known_hosts_file: str = typer.Option(None, "--known-hosts-file")):
+        """Trust status: verified / pinned-unverified / unknown."""
+        _run(_cli.cmd_ssh, SimpleNamespace(
+            ssh_cmd="status", host=host, ssh_port=ssh_port,
+            known_hosts_file=known_hosts_file))
+
+    app.add_typer(ssh_app, name="ssh")
 
     # -- agents sub-app ---------------------------------------------------
     agents_app = typer.Typer(help="Coding-agent adapters.")

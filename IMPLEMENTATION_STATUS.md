@@ -61,6 +61,44 @@ showed ids not display names; Codex warning wording; Qwen3-Coder 24 GB
 fit claim corrected with KV math; provider budget guard now respects
 `--hours-per-day`; `--context`/`--local-port` exposed on `init`.
 
+## Free-only cloud discovery + SSH trust workflow (2026-12-28)
+
+Free-tier model (`free_tier.py`, docs/FREE_TIER.md): every provider and
+free option classified FREE / FREE WITH LIMITS / TRIAL-CREDIT / PAID /
+EXCLUDED (mock=FREE simulated; OCI Always Free=FREE WITH LIMITS;
+GCP/AWS=TRIAL; RunPod/Vast=PAID; HF ZeroGPU=shared-inference
+FREE WITH LIMITS, not a VM; Colab=EXCLUDED). `ProviderInfo.free_category`
+mirrors the registry (test-enforced). Strict `--free-only`
+(`init`/`providers`, both CLIs; setup-flow category + offer/storage
+gates; `Provider.guard_free_only`) refuses paid/trial/excluded/unknown
+providers, priced offers, and storage beyond free entitlement before
+provisioning. Oracle guidance upgraded to honest guided onboarding:
+user creates the A1 instance in the OCI console (home region, AD
+choice, out-of-capacity retries without PAYG upgrade, idle-reclamation
+rule, 200 GB pool) -- CloudForge automates none of it. ARM64 engine map
+declared per engine (Ollama/llama.cpp/vLLM ARM64 builds; SGLang
+experimental; LM Studio llmster ARM64 explicitly unverified);
+`models recommend --arch` + library recommender for limited machines
+(12 GB A1 -> 7B-Q4 class only, CPU-only slowness labelled). Offline
+fixtures from official docs fetched 2026-12-28
+(`tests/fixtures/oracle_free_tier.json`, `zerogpu.json`).
+
+**Security-review correction:** earlier wording billed `accept-new`
+host-key onboarding as a trust feature. It is trust-on-first-use
+(TOFU) -- OpenSSH records whatever key is presented, with no
+independent verification (on many distros as hashed `|1|` entries).
+New explicit fingerprint workflow (`tunnel.py` +
+`cloudforge|cloudai ssh fingerprint|trust|status`): scan -> compare
+SHA256 fingerprint out-of-band -> pin + verified registry; only then
+is a host "verified" (enforced via pin file + StrictHostKeyChecking
+yes, alias `verified`). Executor auto-upgrades verified hosts;
+mismatched fingerprints and different-key re-pins refused; inference
+stays loopback-only by default. Tests: `tests/test_free_tier.py`,
+`tests/test_ssh_trust.py` (real loopback sshd). Suite: **291 passed**
+(257 prior + 34 new; local Linux, sshd tests skip cleanly where
+unavailable). No real cloud contacted,
+no account/resource created, no live free-hardware inference claimed.
+
 ## Real SSH transport validation + provider storage research (2026-12-28)
 
 Transport is now validated against a **real local OpenSSH daemon**

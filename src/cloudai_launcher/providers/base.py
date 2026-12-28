@@ -170,6 +170,10 @@ class ProviderInfo:
     gpu_summary: str
     automation: str  # full | guided | manual
     capabilities: dict = field(default_factory=dict)
+    # Free-tier category (free_tier.py): FREE / FREE_WITH_LIMITS /
+    # TRIAL_CREDIT / PAID. "" = unclassified (treated as PAID-strict
+    # under --free-only). Kept consistent with free_tier.py by tests.
+    free_category: str = ""
 
     def capability(self, key: str) -> bool | None:
         """True/False if declared, None if unknown (never guessed)."""
@@ -266,6 +270,18 @@ class CloudProvider(ABC):
                               purpose: str = "model_weights") -> dict:
         return {"monthly_usd": None, "size_gb": size_gb, "purpose": purpose,
                 "basis": "unknown -- provider does not report storage pricing to this adapter"}
+
+    def guard_free_only(self, *, hourly_usd: float | None = None,
+                        storage_gb: float = 0.0) -> dict:
+        """Strict `--free-only` policy gate (free_tier.assert_free_only).
+
+        Refuses PAID / TRIAL_CREDIT providers, known-positive hourly
+        prices, and storage beyond the free entitlement. Raises
+        ProviderError before anything is provisioned.
+        """
+        from ..free_tier import assert_free_only
+        return assert_free_only(self.name, hourly_usd=hourly_usd,
+                                storage_gb=storage_gb)
 
     def guard_paid(self, spec: InstanceSpec, confirm_paid: bool,
                    budget_cap_usd: float, hours_per_day: float = 24.0,

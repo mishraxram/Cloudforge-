@@ -38,6 +38,7 @@ class VastProvider(CloudProvider):
         display_name="Vast.ai (GPU marketplace, host-set prices)",
         auth_summary="API key from console.vast.ai Keys page; SSH public key "
                      "uploaded in the console. Set VAST_API_KEY.",
+        free_category="PAID",
         free_summary="Prepaid credits; no free GPU tier. Marketplace prices "
                      "vary by host/reliability -- always query live.",
         gpu_summary="RTX 3090/4090, A100, H100 etc. from individual hosts.",

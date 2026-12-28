@@ -39,6 +39,7 @@ class RunPodProvider(CloudProvider):
         display_name="RunPod (GPU pods, pay-per-second)",
         auth_summary="API key from the RunPod console, sent as Bearer token. "
                      "Set RUNPOD_API_KEY in your environment.",
+        free_category="PAID",
         free_summary="No permanent free GPU tier. Credits/trials may be "
                      "offered -- check your account; do not assume free.",
         gpu_summary="RTX 4090, L4, A100, H100 etc. via live catalog.",

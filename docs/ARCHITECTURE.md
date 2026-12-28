@@ -97,7 +97,10 @@ provider → instance → persistent volume → [RemoteExecutor] → engine inst
 ```
 
 All lifecycle operations go through `RemoteExecutor` (`remote.py`): real
-SSH (`StrictHostKeyChecking=ask`, never disabled) or `SimulatedRemote`, a
+SSH (`StrictHostKeyChecking=ask`, never disabled; a host pinned through the
+explicit fingerprint trust workflow -- `cloudforge ssh trust`, docs/FREE_TIER.md
+-- is enforced with `yes`; `accept-new` is TOFU only and never counts as
+verified) or `SimulatedRemote`, a
 deterministic stateful simulator that interprets the exact adapter command
 vocabulary and persists virtual state to JSON. Lifecycle services
 (`engines/lifecycle.py`, `model_service.py`) only ever report verified

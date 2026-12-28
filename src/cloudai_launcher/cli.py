@@ -33,7 +33,12 @@ from .proxy import serve_proxy
 from .remote import SSHExecutor, SimulatedRemote
 from .remote_bootstrap import generate_remote_setup
 from .setup_flow import SetupRequest, run_setup
-from .tunnel import build_tunnel_command
+from .free_tier import (EXCLUDED_OPTIONS, SHARED_INFERENCE_OPTIONS,
+                        category_label, free_tier_for,
+                        recommend_models_for_limited_machine)
+from .tunnel import (TunnelsError, build_tunnel_command, default_pin_path,
+                     host_trust_status, is_host_verified,
+                     scan_and_fingerprint, trust_host)
 
 
 def _fmt_steps(result) -> str:
@@ -56,14 +61,36 @@ def cmd_doctor(args) -> int:
 
 
 def cmd_providers(args) -> int:
+    free_only = getattr(args, "free_only", False)
     for name in PROVIDER_NAMES:
+        rec = free_tier_for(name)
+        if free_only and (rec is None
+                          or rec.category not in ("FREE", "FREE_WITH_LIMITS")):
+            continue
         p = get_provider(name, Path(args.config_dir) if args.config_dir else None)
+        label = (category_label(rec.category) if rec else
+                 "UNCLASSIFIED (refused under --free-only)")
         print(f"{p.info.name:8s} {p.info.display_name}")
+        print(f"         category:  {label}")
         print(f"         free:      {p.info.free_summary}")
         print(f"         gpu:       {p.info.gpu_summary}")
         print(f"         auth:      {p.info.auth_summary}")
         print(f"         automation:{p.info.automation}")
-        print(f"         caps:      {p.info.capability_summary()}\n")
+        print(f"         caps:      {p.info.capability_summary()}")
+        if rec is not None:
+            extras = []
+            if rec.region_notes:
+                extras.append(f"region: {rec.region_notes}")
+            if rec.capacity_notes:
+                extras.append(f"capacity: {rec.capacity_notes}")
+            if rec.idle_reclamation:
+                extras.append(f"idle: {rec.idle_reclamation}")
+            for extra in extras:
+                print(f"         {extra}")
+        print()
+    print("non-VM free options (NOT provisionable SSH hosts):")
+    for key, rec in {**SHARED_INFERENCE_OPTIONS, **EXCLUDED_OPTIONS}.items():
+        print(f"{key:8s} {rec.label} -- {rec.summary}")
     return 0
 
 
@@ -126,6 +153,20 @@ def cmd_models(args) -> int:
                 print("                treat ALL sizes above as unverified estimates.")
         return 0
     elif args.models_cmd == "recommend":
+        if getattr(args, "arch", ""):
+            fits = recommend_models_for_limited_machine(
+                ram_gb=args.ram, vram_gb=args.vram, disk_gb=args.disk,
+                arch=args.arch)
+            if not fits:
+                print(f"No catalog model fits {args.ram:g}GB RAM / "
+                      f"{args.vram:g}GB VRAM with a {args.arch} engine. "
+                      "Try a smaller quant/context or a bigger machine.")
+            for r in fits:
+                print(f"{r['model_id']:38s} weights={r['weights_gb']:.1f}GB "
+                      f"needs~{r['required_memory_gb']:.1f}GB [{r['license']}] "
+                      f"engines={','.join(r['engines'])}")
+                print(f"{'':38s} {r['notes']}")
+            return 0
         machine = MachineSpec(gpu_name=args.gpu, gpu_vram_gb=args.vram,
                               ram_gb=args.ram, disk_gb=args.disk)
         fits = recommend(machine, tag=args.tag)
@@ -158,10 +199,19 @@ def _executor_from_args(args, config_dir: Path):
             else Path(config_dir)
         return SimulatedRemote(state_path=state_dir / "simulated-remote.json")
     if getattr(args, "ssh_host", None):
-        return SSHExecutor(args.ssh_host,
-                           user=getattr(args, "ssh_user", "ubuntu") or "ubuntu",
-                           port=getattr(args, "ssh_port", 22) or 22,
-                           identity_file=getattr(args, "identity_file", None))
+        host = args.ssh_host
+        user = getattr(args, "ssh_user", "ubuntu") or "ubuntu"
+        port = getattr(args, "ssh_port", 22) or 22
+        identity = getattr(args, "identity_file", None)
+        if is_host_verified(host, port=port):
+            # Fingerprint explicitly trusted via `ssh trust`: enforce
+            # the pin (OpenSSH "yes") instead of prompting / TOFU.
+            return SSHExecutor(
+                host, user=user, port=port, identity_file=identity,
+                known_hosts_file=str(default_pin_path()),
+                strict_host_key_checking="verified")
+        return SSHExecutor(host, user=user, port=port,
+                           identity_file=identity)
     return None
 
 
@@ -423,6 +473,7 @@ def _setup_request_from_args(args, **overrides) -> SetupRequest:
         storage_purpose=getattr(args, "storage_purpose", "model_weights") or "model_weights",
         hours_per_day=args.hours_per_day,
         confirm_paid=args.yes_paid,
+        free_only=getattr(args, "free_only", False),
         mock=args.provider == "mock" or args.engine == "mock",
         dry_run=args.dry_run,
         configure_agents=not args.no_agents,
@@ -548,10 +599,66 @@ def cmd_proxy(args) -> int:
     return 0
 
 
+def cmd_ssh(args) -> int:
+    """Explicit SSH host-key trust workflow (verification, not TOFU).
+
+    `accept-new` silently records whatever key is presented -- that is
+    trust-on-first-use, not verification, and CloudForge never reports
+    such hosts as verified. A host counts as VERIFIED only after the
+    user compares the scanned SHA256 fingerprint with an out-of-band
+    copy (provider console / VM details) and pins it via `ssh trust`.
+    """
+    pin = Path(args.known_hosts_file) if getattr(args, "known_hosts_file", None) else None
+    try:
+        if args.ssh_cmd == "fingerprint":
+            info = scan_and_fingerprint(args.host, args.ssh_port)
+            print(f"host:        {args.host}:{args.ssh_port}")
+            print(f"key type:    {info['key_type']}")
+            print(f"fingerprint: {info['fingerprint']}")
+            print("\nCompare this fingerprint with the one in your provider "
+                  "console (out-of-band). If it matches exactly, run:")
+            print(f"  cloudforge ssh trust --host {args.host} "
+                  f"--fingerprint {info['fingerprint']}")
+            return 0
+        if args.ssh_cmd == "trust":
+            scanned = scan_and_fingerprint(args.host, args.ssh_port)
+            expected = getattr(args, "fingerprint", None)
+            if not expected:
+                print(f"host:        {args.host}:{args.ssh_port}")
+                print(f"fingerprint: {scanned['fingerprint']}")
+                expected = input(
+                    "If this matches your provider console exactly, "
+                    "retype the fingerprint to trust this host: ").strip()
+            result = trust_host(args.host, port=args.ssh_port, pin_path=pin,
+                                expected_fingerprint=expected or None,
+                                scanned=scanned)
+            print(f"trusted {result['host']}:{args.ssh_port} "
+                  f"({result['fingerprint']}, {result['key_type']})")
+            print(f"pinned in {result['pin_path']} and recorded as VERIFIED.")
+            print("SSH/tunnel commands now use verified mode for this host.")
+            return 0
+        if args.ssh_cmd == "status":
+            print(f"{args.host}:{args.ssh_port}: "
+                  f"{host_trust_status(args.host, pin, args.ssh_port)}")
+            return 0
+    except TunnelsError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 2
+
+
 def cmd_tunnel(args) -> int:
+    strict = getattr(args, "strict_host_key_checking", "ask") or "ask"
+    if strict == "accept-new":
+        print("WARNING: StrictHostKeyChecking=accept-new is "
+              "trust-on-first-use, NOT fingerprint verification. Prefer "
+              "`cloudforge ssh trust` after comparing the fingerprint "
+              "in your provider console.", file=sys.stderr)
     argv = build_tunnel_command(args.host, ssh_user=args.ssh_user,
                                 ssh_port=args.ssh_port, remote_port=args.remote_port,
-                                local_port=args.local_port, identity_file=args.identity)
+                                local_port=args.local_port, identity_file=args.identity,
+                                known_hosts_file=getattr(args, "known_hosts_file", None),
+                                strict_host_key_checking=strict)
     print(" ".join(argv))
     print(f"After connecting, agents use http://127.0.0.1:{args.local_port}/v1")
     if args.print_only:
@@ -875,6 +982,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_doctor)
 
     sp = sub.add_parser("providers", help="compare cloud providers honestly")
+    sp.add_argument("--free-only", action="store_true",
+                    help="only show providers with a permanent free "
+                         "entitlement (FREE / FREE WITH LIMITS)")
     add_common(sp)
     sp.set_defaults(func=cmd_providers)
 
@@ -905,6 +1015,10 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--ram", type=float, default=32.0)
     x.add_argument("--disk", type=float, default=100.0)
     x.add_argument("--tag", default="coding")
+    x.add_argument("--arch", default="",
+                   help="x86_64|arm64: recommend for a limited machine, "
+                        "keeping only models with an engine that has "
+                        "builds for this architecture (free-tier sizing)")
     sp.set_defaults(func=cmd_models)
 
     sp = sub.add_parser("engines", help="inference engine comparison")
@@ -957,6 +1071,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--hours-per-day", type=float, default=8.0)
     sp.add_argument("--yes-paid", action="store_true",
                     help="explicitly confirm creating PAID resources")
+    sp.add_argument("--free-only", action="store_true",
+                    help="strict policy: refuse PAID/TRIAL_CREDIT providers, "
+                         "any priced offer, and storage beyond the free "
+                         "entitlement (nothing is provisioned on refusal)")
     sp.add_argument("--dry-run", action="store_true",
                     help="plan + generate remote script only; no provisioning, no agent edits")
     sp.add_argument("--new-instance", action="store_true",
@@ -1037,8 +1155,38 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--remote-port", type=int, default=11434)
     sp.add_argument("--local-port", type=int, default=11434)
     sp.add_argument("--identity", default=None)
+    sp.add_argument("--strict-host-key-checking", default="ask",
+                    choices=("verified", "yes", "ask", "accept-new"),
+                    help="host-key mode: verified/yes requires a pinned key "
+                         "(see `ssh trust`); accept-new is trust-on-first-use "
+                         "ONLY, not verification")
+    sp.add_argument("--known-hosts-file", default=None,
+                    help="explicit known_hosts pin file (default: OpenSSH default)")
     sp.add_argument("--print-only", action="store_true")
     sp.set_defaults(func=cmd_tunnel)
+
+    sp = sub.add_parser("ssh", help="SSH host-key fingerprint trust workflow "
+                                     "(explicit verification, not trust-on-first-use)")
+    ssub = sp.add_subparsers(dest="ssh_cmd", required=True)
+    x = ssub.add_parser("fingerprint", help="fetch host key + SHA256 "
+                                            "fingerprint; compare it out-of-band")
+    x.add_argument("--host", required=True)
+    x.add_argument("--ssh-port", type=int, default=22)
+    x.add_argument("--known-hosts-file", default=None)
+    x = ssub.add_parser("trust", help="pin a host key AFTER verifying its "
+                                      "fingerprint out-of-band (marks host verified)")
+    x.add_argument("--host", required=True)
+    x.add_argument("--ssh-port", type=int, default=22)
+    x.add_argument("--fingerprint", default=None,
+                   help="expected SHA256:... fingerprint (non-interactive "
+                        "form); omit to be prompted")
+    x.add_argument("--known-hosts-file", default=None)
+    x = ssub.add_parser("status", help="verified / pinned-unverified / "
+                                       "unknown trust status for this host")
+    x.add_argument("--host", required=True)
+    x.add_argument("--ssh-port", type=int, default=22)
+    x.add_argument("--known-hosts-file", default=None)
+    sp.set_defaults(func=cmd_ssh)
 
     sp = sub.add_parser("status", help="dashboard for the saved setup")
     add_common(sp)

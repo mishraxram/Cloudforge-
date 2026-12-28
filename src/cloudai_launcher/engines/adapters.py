@@ -37,6 +37,7 @@ class OllamaEngine(InferenceEngine):
         auth="NONE built in -- bind 127.0.0.1 + SSH tunnel / proxy only",
         apis="OpenAI-compatible /v1 (subset) + native /api; recent versions "
              "also serve Anthropic Messages",
+        architectures=("x86_64", "arm64"),
         notes="MVP default: one-command install, automatic GPU placement, "
               "model downloads stay on the remote disk. INFO: Ollama also "
               "offers cloud models run by Ollama itself -- this launcher "
@@ -94,7 +95,11 @@ class VllmEngine(InferenceEngine):
         auth="--api-key supported",
         apis="OpenAI-compatible + Anthropic Messages + Responses in recent "
              "versions",
-        notes="Best throughput under concurrency (PagedAttention). Tool "
+        architectures=("x86_64", "arm64"),
+        notes="ARM64: official aarch64 wheels/images since v0.10.2 "
+              "(CPU wheels exist); ARM GPU serving is newer/less "
+              "battle-tested than x86_64. "
+              "Best throughput under concurrency (PagedAttention). Tool "
               "calls need --enable-auto-tool-choice --tool-call-parser "
               "<family> (e.g. qwen3_coder for Qwen3-Coder).",
     )
@@ -156,6 +161,7 @@ class LlamaCppEngine(InferenceEngine):
         auth="--api-key supported",
         apis="OpenAI-compatible (/v1/chat/completions, /v1/responses) + "
              "Anthropic Messages (/v1/messages)",
+        architectures=("x86_64", "arm64"),
         notes="Lightweight (~tens of MB), runs CPU-only too. Tool calling "
               "needs --jinja. Great for free-tier ARM CPUs and odd GPUs.",
     )
@@ -212,7 +218,9 @@ class SglangEngine(InferenceEngine):
         default_port=30000, model_formats="FP8, FP16/BF16, AWQ, W4A8",
         auth="--api-keys supported",
         apis="OpenAI-compatible /v1/*",
-        notes="RadixAttention prefix caching shines for agentic loops that "
+        notes="ARM64: experimental/upstream-limited -- treat as x86_64 "
+              "only unless you verify an ARM build. "
+              "RadixAttention prefix caching shines for agentic loops that "
               "replay long prefixes. Smaller ecosystem/docs than vLLM.",
     )
 
@@ -260,7 +268,10 @@ class LmStudioEngine(InferenceEngine):
         model_formats="GGUF (and MLX on Apple silicon)",
         auth="Permission keys / API token in server settings",
         apis="OpenAI-compatible + Anthropic-compatible + native REST",
-        notes="EXPERIMENTAL for servers. llmster daemon: lms daemon up; "
+        notes="ARM64 Linux llmster builds are NOT verified (tested "
+              "builds are x86_64/AVX2) -- do not plan an ARM deployment "
+              "around it. "
+              "EXPERIMENTAL for servers. llmster daemon: lms daemon up; "
               "lms get <model>; lms server start. JIT loading ON makes "
               "/v1/models list all downloaded models and auto-unload idle "
               "models; OFF lists only loaded models. Do not --bind 0.0.0.0 "
@@ -303,6 +314,7 @@ class MockEngine(InferenceEngine):
         headless_linux=False, default_port=11435, model_formats="n/a",
         auth="optional bearer token (for tests)",
         apis="/v1/models, /v1/chat/completions, /v1/responses , /v1/messages (minimal)",
+        architectures=("any",),
         notes="Deterministic local fake used ONLY for offline tests/demos. "
               "It is not a model. See cloudai_launcher/mock_server.py.",
     )
@@ -338,3 +350,11 @@ def recommend_engine(model: ModelInfo, has_gpu: bool = True) -> str:
         if preferred in ENGINES:
             return preferred
     return "ollama"
+
+
+def engines_supporting(arch: str) -> list[str]:
+    """Engine names whose declared architectures include `arch` (or any)."""
+    if not arch:
+        return list(ENGINES)
+    return [name for name, engine in ENGINES.items()
+            if engine.supports_arch(arch)]

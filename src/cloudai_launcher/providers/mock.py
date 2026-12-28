@@ -34,6 +34,7 @@ class MockProvider(CloudProvider):
         display_name="Mock (local simulation, no cloud account)",
         auth_summary="None needed -- simulates provisioning locally.",
         free_summary="Free: nothing is created or billed.",
+        free_category="FREE",
         gpu_summary="Simulated RTX 4090 / L4 / A100 / CPU offers.",
         automation="full (simulated)",
         capabilities={"offers": True, "provisioning": True, "ssh_details": True,

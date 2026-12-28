@@ -75,6 +75,11 @@ class SetupRequest:
     # pretend a volume exists).
     persistent_storage_gb: float = 0.0
     storage_purpose: str = "model_weights"
+    # Strict free-only policy (brief: free-only discovery): refuse
+    # PAID/TRIAL_CREDIT providers, priced offers, and paid storage
+    # BEFORE provisioning anything. Mock (simulated) and Oracle Always
+    # Free shapes are the intended paths.
+    free_only: bool = False
     # Remote lifecycle executor (SSHExecutor for real runs,
     # SimulatedRemote for the labelled mock-first path). When set, the
     # engine install -> resource validate -> model download -> verify ->
@@ -220,6 +225,16 @@ def run_setup(req: SetupRequest) -> SetupResult:
                       "Authenticate first:\n" + provider.auth_instructions())
         result.plan["auth_instructions"] = provider.auth_instructions()
         return result
+
+    # FREE-ONLY POLICY (category gate): refuse before any offer work
+    # when the provider itself is PAID/TRIAL. Offer-level price and
+    # storage entitlement are re-checked after selection below.
+    if req.free_only:
+        evidence = provider.guard_free_only(
+            storage_gb=float(req.persistent_storage_gb or 0.0))
+        result.record("free_only", "ok",
+                      f"{provider.info.display_name} is {evidence['label']}"
+                      + (" (simulated)" if evidence["simulated"] else ""))
 
     # STEP 4 -- offers, compatibility, cost (explicit confirmation required)
     model = get_model(req.model_id) or resolve_custom(req.model_id)
@@ -370,6 +385,17 @@ def run_setup(req: SetupRequest) -> SetupResult:
                 "storage via this adapter yet (capability "
                 "persistent_storage=False); request recorded in plan only, "
                 "NOT created")
+    # FREE-ONLY POLICY (offer/storage gate): the reviewed offer must be
+    # actually free (mock's simulated price excepted) and any requested
+    # persistent storage must come from the free entitlement.
+    if req.free_only and chosen_spec is not None and not req.dry_run:
+        provider.guard_free_only(
+            hourly_usd=chosen_spec.hourly_usd,
+            storage_gb=float(req.persistent_storage_gb or 0.0))
+        result.record("free_only", "ok",
+                      "selected offer is $0 and storage is within the "
+                      "free entitlement")
+
     if chosen_spec is not None and not req.dry_run:
         if provider.name in ("gcp", "oci", "aws"):
             result.record(

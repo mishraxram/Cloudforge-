@@ -23,6 +23,11 @@ class EngineInfo:
     auth: str
     apis: str
     notes: str
+    # CPU architectures with upstream builds/installers we are aware of.
+    # ("x86_64", "arm64") or ("any",) for the mock. Conservative: engines
+    # without verified arm64 builds must NOT claim it (free-tier ARM
+    # machines like Oracle A1 depend on this being honest).
+    architectures: tuple = ("x86_64",)
 
 
 class InferenceEngine(ABC):
@@ -36,6 +41,13 @@ class InferenceEngine(ABC):
     @abstractmethod
     def serve_command(self, model: ModelInfo, api_key_env: str = "CLOUDAI_API_KEY") -> str:
         """Command that starts the server bound to 127.0.0.1 only."""
+
+    def supports_arch(self, arch: str) -> bool:
+        arch = (arch or "").lower()
+        if not arch:
+            return True
+        archs = tuple(a.lower() for a in self.info.architectures)
+        return "any" in archs or arch in archs
 
     def openai_base_url(self, host: str = "127.0.0.1", port: int | None = None,
                         scheme: str = "http") -> str:

@@ -1,0 +1,47 @@
+{
+  "_comment": "Offline fixture from Oracle official docs fetched 2026-12-28: https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm -- Always Free resources page (Compute, Block Volume, Object Storage sections).",
+  "source": "https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm",
+  "fetched": "2026-12-28",
+  "compute": {
+    "home_region_only": true,
+    "shapes": [
+      {
+        "shape": "VM.Standard.A1.Flex",
+        "processor": "Arm (OCI Ampere A1)",
+        "cpu_arch": "arm64",
+        "ocpu_total": 2,
+        "ram_gb_total": 12,
+        "monthly_allowance": "first 1500 OCPU hours + 9000 GB hours",
+        "notes": "Flexible shape: allocate all to one instance or split across two; any AD except South Korea North (Chuncheon)"
+      },
+      {
+        "shape": "VM.Standard.E2.1.Micro",
+        "processor": "AMD",
+        "cpu_arch": "x86_64",
+        "ocpu_total": 0.25,
+        "ram_gb_total": 2,
+        "instances": 2,
+        "ocpu_per_instance": "1/8",
+        "ram_gb_per_instance": 1,
+        "notes": "One availability domain only"
+      }
+    ]
+  },
+  "storage": {
+    "block_volume_gb_total": 200,
+    "scope": "boot + block volumes combined, home region only",
+    "default_boot_volume_gb": 50,
+    "volume_backups_included": 5,
+    "object_storage_gb": 20
+  },
+  "idle_reclamation": {
+    "window_days": 7,
+    "conditions": [
+      "p95 CPU utilization < 20%",
+      "network utilization < 20%",
+      "memory utilization < 20% (A1 shapes only)"
+    ],
+    "consequence": "instance may be reclaimed by Oracle"
+  },
+  "capacity_notes": "Out of host capacity errors are temporary capacity shortages in the home region; retry other availability domains or later. Do not upgrade to Pay As You Go to chase capacity on a zero budget."
+}

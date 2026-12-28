@@ -47,6 +47,8 @@ test-endpoint           verify /models, chat, streaming (+protocol probes)
 serve-mock              local mock inference server (tests/demo only)
 proxy                   authenticated local proxy (see docs/SECURITY.md)
 tunnel                  SSH tunnel to the remote engine (localhost only)
+ssh fingerprint|trust|status
+                        SSH host-key fingerprint trust workflow (see below)
 status                  dashboard for the saved setup (deployment state)
 run <agent> -- <args>   launch an EXISTING agent vs a ready deployment
 start|stop|delete       recorded-instance lifecycle (delete requires --yes)
@@ -115,6 +117,34 @@ success. Simulated output is prefixed `[SIMULATED REMOTE -- mock results]`.
   --json]` — the full 13-stage mock E2E incl. fake-agent launch,
   storage-survival check and recovery re-probe; exit 0 only when the
   mock deployment reaches `ready`.
+
+## Free-only discovery + SSH trust
+
+- `providers [--free-only]` — every provider shows its free-tier
+  **category** (FREE / FREE WITH LIMITS / TRIAL / CREDIT / PAID) plus,
+  for Oracle, region/capacity/idle-reclamation notes. `--free-only`
+  lists only FREE / FREE WITH LIMITS VM providers, then the labelled
+  non-VM section (HF ZeroGPU = shared inference, not an SSH host;
+  Google Colab = EXCLUDED). See `docs/FREE_TIER.md`.
+- `init --free-only` — strict policy: refuses PAID/TRIAL_CREDIT/EXCLUDED
+  and unknown providers, any priced offer (mock's simulated price
+  excepted), and storage beyond the free entitlement — before anything
+  is provisioned.
+- `models recommend --ram 12 --vram 0 --arch arm64` — limited-machine
+  recommendations restricted to engines with builds for that
+  architecture (Oracle A1 = arm64: Ollama/llama.cpp/vLLM; SGLang and
+  LM Studio llmster are x86_64-only as far as verified builds go).
+- `ssh fingerprint --host H [--ssh-port N]` — fetch the host key and
+  print its SHA256 fingerprint; compare it with your provider console.
+- `ssh trust --host H [--fingerprint SHA256:...]` — pin the key AFTER
+  out-of-band verification (marks the host VERIFIED; mismatches and
+  re-pins of different keys are refused). Without `--fingerprint` you
+  are prompted to retype the console value.
+- `ssh status --host H` — `verified` / `pinned but NOT independently
+  verified` (TOFU) / hashed-entry / `unknown`. `accept-new` is
+  trust-on-first-use only and never counts as verification.
+- `tunnel --strict-host-key-checking verified|yes|ask|accept-new`
+  (+`--known-hosts-file`) — `verified`/`yes` enforces a pinned key.
 
 ## Not yet implemented (honest list)
 

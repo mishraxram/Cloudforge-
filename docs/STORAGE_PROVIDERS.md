@@ -104,7 +104,9 @@ including `init --persistent-storage-gb` — can be exercised offline.
 OpenSSH daemon (`tests/ssh_harness.py`, `tests/test_ssh_transport.py`,
 `tests/test_ssh_tunnel_real.py`): execution, exit codes, UTF-8,
 timeouts, quoting, host-key seeding/verification/mismatch rejection,
-unknown-host fail-closed + accept-new onboarding, connection-failure
+unknown-host fail-closed + accept-new onboarding (transport-level
+trust-on-first-use only -- NOT fingerprint verification; see the explicit
+trust workflow in docs/FREE_TIER.md), connection-failure
 recovery, real `-L` forwarding to a loopback mock inference server,
 auth enforcement, fake-agent-through-tunnel, and termination cleanup.
 Inference behind the tunnel remains the mock server — real model

@@ -21,11 +21,11 @@ implemented against the documented REST API, needs *your* key/budget to run ·
 
 | Engine | Install + model download (remote) | Serve (localhost) | Auth | OpenAI-compat | Notes |
 |---|---|---|---|---|---|
-| Ollama | ✅ `install.sh` + `ollama pull` | ✅ systemd, `OLLAMA_HOST=127.0.0.1` | ❌ none → tunnel/proxy mandatory | ✅ `/v1` subset | MVP default |
-| vLLM | ✅ pip + `huggingface-cli download` | ✅ `vllm serve --host 127.0.0.1 --api-key …` | ✅ | ✅ (+Responses/Anthropic in recent builds) | Tool parser per model family |
+| Ollama | ✅ `install.sh` + `ollama pull` | ✅ systemd, `OLLAMA_HOST=127.0.0.1` | ❌ none → tunnel/proxy mandatory | ✅ `/v1` subset | MVP default; arm64 ✅ |
+| vLLM | ✅ pip + `huggingface-cli download` | ✅ `vllm serve --host 127.0.0.1 --api-key …` | ✅ | ✅ (+Responses/Anthropic in recent builds) | Tool parser per model family; arm64 ✅ since v0.10.2 (newer/less battle-tested) |
 | llama.cpp | ✅ build + GGUF download path | ✅ `llama-server --api-key … --jinja` | ✅ | ✅ (+Responses/Anthropic) | Best CPU/ARM option |
-| SGLang | ✅ pip + HF download | ✅ `launch_server --api-keys …` | ✅ | ✅ | Prefix-cache/agent workloads |
-| LM Studio (llmster) | ⚠️ Experimental (`lms daemon up/get`) | ⚠️ `lms server start` (127.0.0.1 default) | permission keys | ✅ | JIT-load/`/v1/models` semantics vary; idle auto-unload |
+| SGLang | ✅ pip + HF download | ✅ `launch_server --api-keys …` | ✅ | ✅ | Prefix-cache/agent workloads; arm64 ❌ experimental upstream — x86_64 only |
+| LM Studio (llmster) | ⚠️ Experimental (`lms daemon up/get`) | ⚠️ `lms server start` (127.0.0.1 default) | permission keys | ✅ | JIT-load/`/v1/models` semantics vary; idle auto-unload; arm64 ❌ **unverified** (tested builds x86_64/AVX2) |
 | Mock | n/a (local test double) | ✅ `cloudai serve-mock` | optional bearer | ✅ + Responses + Messages (minimal) | Tests/demo only — **not a model** |
 
 ## Coding agents (on your laptop)
