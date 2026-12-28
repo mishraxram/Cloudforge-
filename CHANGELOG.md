@@ -1,0 +1,58 @@
+# Changelog
+
+All notable changes are documented here. Format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
+[SemVer](https://semver.org/) — `0.x` means APIs may still shift.
+
+## [Unreleased]
+
+## [0.2.0] — 2026-12-28
+
+Hardening + correctness pass over the 0.1.0 MVP, plus refreshed Dec-2026
+catalog data (RunPod API v2 pricing, Ollama 0.40 / vLLM 0.35, model releases).
+
+### Added
+- Model catalog: **Devstral Small 2 24B** (Apache-2.0; replaces the ambiguous
+  "devstral-small-24b" entry that pointed at the older modified-license
+  artifact) and **Qwen3-Coder-Next 80B/3B MoE** for 48 GB-class GPUs.
+- CI: GitHub Actions matrix (Linux/Windows/macOS × Python 3.10–3.13) plus a
+  shell-syntax job over the shipped/generated remote scripts.
+- `CONTRIBUTING.md`, `SECURITY.md`, issue/PR templates, this changelog.
+
+### Fixed
+- `cloudai init` failed hard when a model didn't fit the chosen GPU at the
+  requested context (e.g. Qwen3-Coder-30B on a 24 GB RTX 4090 at 32K ctx).
+  Setup now retries at 16K/8K/4K context and records a loud
+  `context-reduced` step instead of erroring out.
+- `cloudai init --local-port` was accepted but silently ignored (never
+  plumbed into `SetupRequest`); agents now get the requested port.
+- `cloudai agents configure …` crashed on first use: the subparser never
+  defined `--config-dir`, referenced an undefined `--local-port`, and passed
+  `local_port=` to adapters that don't accept it. Added a regression test.
+- OpenCode warning referenced a non-existent `cloudai agents test` command;
+  now points at `cloudai test-endpoint`.
+
+### Changed
+- Root README rewritten (badges, architecture diagram, honest free-tier and
+  agent-protocol matrices, mock demo + RunPod quickstarts).
+- Regenerated `examples/` artifacts with 0.2.0 (demo dashboard + remote
+  setup script + OpenCode config with env-ref key only).
+
+## [0.1.0] — 2026-12-28
+
+Initial MVP implementing `docs/spec/CLOUD_AI_INFRA_GPT6_ASTRA_MASTER_PROMPT.md`:
+
+- Cross-platform CLI (`cloudai`), 9-step interactive wizard, non-interactive
+  `init`, `doctor` diagnostics.
+- Provider adapters: **mock** (offline simulator), **RunPod** (REST API v2),
+  **Vast.ai** (REST), **GCP/OCI/AWS** (guided: auth detection + steps +
+  generated bootstrap). Paid provisioning guarded by `--yes-paid` + budget cap.
+- Inference engines: Ollama, vLLM, llama.cpp, SGLang, LM Studio (llmster
+  headless, experimental), plus a local **mock inference server** test double.
+- Curated model catalog (8 models) with KV-cache-aware VRAM checks, custom
+  Hugging Face ids, HF search.
+- Coding-agent adapters: OpenCode, Aider, Continue, Cline, Roo Code, Codex,
+  Claude Code — backup + merge, env-ref secrets, protocol probes.
+- Secure transport: SSH tunnel builder + authenticated localhost proxy.
+- 37 offline tests (units + mock end-to-end). See `IMPLEMENTATION_STATUS.md`
+  for the verified-vs-pending breakdown; real-cloud E2E awaits a user account.

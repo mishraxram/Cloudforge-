@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cloudai-launcher"
+version = "0.2.0"
+description = "Launch open-weight AI models on cloud GPU machines and connect local coding agents to them. Models run in the cloud; agents run on your machine."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "CloudAI Launcher contributors" }]
+# Core runtime is stdlib-only on purpose (see docs/ADR-001). Optional extras:
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/mishraxram/Cloudforge-"
+Issues = "https://github.com/mishraxram/Cloudforge-/issues"
+
+[project.optional-dependencies]
+yaml = ["PyYAML>=6"]
+keyring = ["keyring>=24"]
+dev = ["pytest>=8", "PyYAML>=6"]
+
+[project.scripts]
+cloudai = "cloudai_launcher.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

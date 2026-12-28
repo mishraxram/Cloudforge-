@@ -1,0 +1,83 @@
+{
+  "config": {
+    "provider": "mock",
+    "instance_id": "mock-ed24602a",
+    "instance_host": "127.0.0.1",
+    "gpu_name": "NVIDIA GeForce RTX 4090",
+    "gpu_vram_gb": 24.0,
+    "engine": "ollama",
+    "model_id": "devstral-small-2",
+    "endpoint": "http://127.0.0.1:11434/v1",
+    "agents": [],
+    "budget_cap_usd": 200.0,
+    "hourly_usd": 0.44,
+    "mock": true,
+    "updated_at": "2026-12-28T05:04:45Z"
+  },
+  "steps": [
+    {
+      "step": "provider_auth",
+      "status": "ok",
+      "detail": "Mock (local simulation, no cloud account): mock provider (no credentials)"
+    },
+    {
+      "step": "provider_offers",
+      "status": "ok",
+      "detail": "4 offer(s) discovered"
+    },
+    {
+      "step": "compatibility",
+      "status": "ok",
+      "detail": "OK: devstral-small-2-24b-q4_k_m (Q4_K_M, ctx=32768)"
+    },
+    {
+      "step": "provision",
+      "status": "ok",
+      "detail": "instance mock-ed24602a on 127.0.0.1 status=running"
+    },
+    {
+      "step": "remote_bootstrap_script",
+      "status": "ok",
+      "detail": "wrote examples/demo-generated/remote-setup.sh (runs on the REMOTE machine)"
+    },
+    {
+      "step": "endpoint",
+      "status": "ok",
+      "detail": "agent base URL http://127.0.0.1:11434/v1 (via SSH tunnel/proxy; engine stays on remote localhost)"
+    }
+  ],
+  "plan": {
+    "provider": {
+      "name": "mock",
+      "display_name": "Mock (local simulation, no cloud account)",
+      "auth_summary": "None needed -- simulates provisioning locally.",
+      "free_summary": "Free: nothing is created or billed.",
+      "gpu_summary": "Simulated RTX 4090 / L4 / A100 / CPU offers.",
+      "automation": "full (simulated)"
+    },
+    "model": "devstral-small-2-24b-q4_k_m",
+    "hf_id": "mistralai/Devstral-Small-2-24B-Instruct-2512",
+    "engine": "ollama",
+    "cost_estimate": {
+      "hourly_usd": 0.44,
+      "per_day_usd": 3.52,
+      "per_30_days_usd": 105.6,
+      "assumptions": "8.0 h/day x 30 days, plus $0.00/day storage. Stopped instances may still bill storage -- check your provider."
+    },
+    "budget_cap_usd": 200.0,
+    "compatibility": {
+      "ok": true,
+      "model_id": "devstral-small-2-24b-q4_k_m",
+      "quant": "Q4_K_M",
+      "context_tokens": 32768,
+      "required_memory_gb": 22.47,
+      "available_memory_gb": 24.0,
+      "required_disk_gb": 17.1,
+      "available_disk_gb": 100.0,
+      "reasons": [],
+      "warnings": []
+    },
+    "dry_run": false
+  },
+  "agents": []
+}

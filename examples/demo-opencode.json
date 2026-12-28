@@ -1,0 +1,23 @@
+{
+  "provider": {
+    "astra-cloud": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "CloudAI Launcher",
+      "options": {
+        "baseURL": "http://127.0.0.1:11434/v1",
+        "apiKey": "{env:ASTRA_CLOUD_API_KEY}"
+      },
+      "models": {
+        "qwen3-coder-30b-a3b-q4_k_m": {
+          "name": "qwen3-coder-30b-a3b-q4_k_m",
+          "limit": {
+            "context": 32768,
+            "output": 16384
+          }
+        }
+      }
+    }
+  },
+  "model": "astra-cloud/qwen3-coder-30b-a3b-q4_k_m",
+  "$schema": "https://opencode.ai/config.json"
+}

@@ -1,0 +1,31 @@
+# Reference only -- prefer the generated remote-setup.sh.
+# vLLM HAS --api-key auth, but we still bind localhost and reach it via
+# SSH tunnel / the authenticated local proxy. Replace the model id and the
+# tool-call parser for your model family (see engines/adapters.py).
+services:
+  vllm:
+    image: vllm/vllm-openai:latest
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      VLLM_API_KEY: "${CLOUDAI_API_KEY:?set CLOUDAI_API_KEY on the remote}"
+    command:
+      - --model
+      - "Qwen/Qwen3-Coder-30B-A3B-Instruct"
+      - --host
+      - "0.0.0.0"          # container-internal; host side is 127.0.0.1 only
+      - --api-key
+      - "${CLOUDAI_API_KEY}"
+      - --enable-auto-tool-choice
+      - --tool-call-parser
+      - "qwen3_coder"
+      - --max-model-len
+      - "32768"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    ipc: host
