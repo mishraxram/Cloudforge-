@@ -69,6 +69,12 @@ class SetupRequest:
     # provisioning a second one. Set False (--new-instance) to force a
     # fresh instance.
     reuse_existing_instance: bool = True
+    # Persistent storage (provider-neutral): 0 = ephemeral disk only.
+    # Only providers declaring capability persistent_storage honour it;
+    # others record the request in the plan and warn (never silently
+    # pretend a volume exists).
+    persistent_storage_gb: float = 0.0
+    storage_purpose: str = "model_weights"
     config_dir: Path | None = None
     output_dir: Path | None = None  # where remote-setup.sh is written
 
@@ -261,8 +267,25 @@ def run_setup(req: SetupRequest) -> SetupResult:
     # STEP 5 -- provision (guarded) ; STEP 6/7 script always generated
     instance_host = ""
     instance_id = ""
+    storage_id = ""
     previous_ids: list[str] = []  # superseded instances kept tracked (review fix)
     hourly = chosen_spec.hourly_usd if chosen_spec else 0.0
+    # Persistent storage request (brief Phase 2): carry it into the spec so
+    # supporting providers create+attach a volume; others get an honest
+    # "unsupported, recorded in plan only" step -- never a fake volume.
+    if req.persistent_storage_gb and req.persistent_storage_gb > 0:
+        if chosen_spec is not None:
+            chosen_spec.persistent_storage_gb = float(req.persistent_storage_gb)
+            chosen_spec.storage_purpose = req.storage_purpose
+        result.plan["persistent_storage_gb"] = float(req.persistent_storage_gb)
+        result.plan["storage_purpose"] = req.storage_purpose
+        if provider.info.capability("persistent_storage") is not True:
+            result.record(
+                "storage", "unsupported",
+                f"{provider.info.display_name} does not support persistent "
+                "storage via this adapter yet (capability "
+                "persistent_storage=False); request recorded in plan only, "
+                "NOT created")
     if chosen_spec is not None and not req.dry_run:
         if provider.name in ("gcp", "oci", "aws"):
             result.record(
@@ -349,6 +372,7 @@ def run_setup(req: SetupRequest) -> SetupResult:
                         _preserve_previous(reason)
             if reused is not None:
                 instance_id = reused.id
+                storage_id = reused.storage_id
                 instance_host = reused.host
                 hourly = reused.hourly_usd or hourly
                 result.set_state(
@@ -373,6 +397,14 @@ def run_setup(req: SetupRequest) -> SetupResult:
                     hours_per_day=req.hours_per_day,
                     allow_uncapped=req.allow_uncapped_budget)
                 instance_id, instance_host, hourly = instance.id, instance.host, instance.hourly_usd
+                storage_id = instance.storage_id
+                if storage_id:
+                    result.record(
+                        "storage", "ok",
+                        f"persistent volume {storage_id} "
+                        f"({chosen_spec.persistent_storage_gb:.0f} GB, "
+                        f"{chosen_spec.storage_purpose}) attached; it survives "
+                        "compute deletion (separate explicit delete required)")
                 result.set_state("instance_created",
                                  f"instance {instance_id} status={instance.status}")
                 result.record("provision", "ok",
@@ -559,6 +591,10 @@ def run_setup(req: SetupRequest) -> SetupResult:
         offer_id=chosen_spec.offer_id if chosen_spec else "",
         offer_quoted_at=chosen_spec.quoted_at if chosen_spec else 0.0,
         previous_instance_ids=list(previous_ids),
+        storage_id=storage_id,
+        storage_purpose=(req.storage_purpose
+                         if req.persistent_storage_gb and req.persistent_storage_gb > 0 else ""),
+        persistent_storage_gb=float(req.persistent_storage_gb or 0.0),
     )
     if not req.dry_run:
         save_config(cfg, config_dir)

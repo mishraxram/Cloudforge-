@@ -171,6 +171,10 @@ def build_app():
         new_instance: bool = typer.Option(
             False, "--new-instance",
             help="Always provision fresh instead of reusing the recorded instance."),
+        persistent_storage_gb: float = typer.Option(
+            0.0, "--persistent-storage-gb",
+            help="Also create+attach a persistent volume (only where supported)."),
+        storage_purpose: str = typer.Option("model_weights", "--storage-purpose"),
         no_agents: bool = typer.Option(False, "--no-agents"),
         force_agent_model: bool = typer.Option(False, "--force-agent-model"),
         ssh_host: str = typer.Option(""),
@@ -191,6 +195,8 @@ def build_app():
             allow_uncapped_budget=allow_uncapped_budget,
             hours_per_day=hours_per_day, yes_paid=yes_paid, dry_run=dry_run,
             new_instance=new_instance, no_agents=no_agents,
+            persistent_storage_gb=persistent_storage_gb,
+            storage_purpose=storage_purpose,
             force_agent_model=force_agent_model, ssh_host=ssh_host,
             ssh_user=ssh_user, ssh_port=ssh_port,
             execute_remote=execute_remote, output_dir=output_dir,
@@ -413,6 +419,103 @@ def build_app():
             write_secret=write_secret, config_dir=config_dir))
 
     app.add_typer(agents_app, name="agents")
+
+    # -- instances / storage / connect / costs / config / logs ----------
+    instances_app = typer.Typer(help="Recorded instances (current + preserved previous).")
+
+    @instances_app.command("list")
+    def instances_list(config_dir: str = typer.Option(None, "--config-dir")):
+        """List recorded instances with provider-confirmed status."""
+        _run(_cli.cmd_instances,
+             SimpleNamespace(instances_cmd="list", config_dir=config_dir))
+
+    @instances_app.command("show")
+    def instances_show(instance_id: str,
+                       config_dir: str = typer.Option(None, "--config-dir")):
+        """Show one recorded instance's provider-confirmed details."""
+        _run(_cli.cmd_instances,
+             SimpleNamespace(instances_cmd="show", instance_id=instance_id,
+                             config_dir=config_dir))
+
+    app.add_typer(instances_app, name="instances")
+
+    storage_app = typer.Typer(help="Persistent volumes (capability-gated per provider).")
+
+    @storage_app.command("list")
+    def storage_list(provider: str = typer.Option(None),
+                     config_dir: str = typer.Option(None, "--config-dir")):
+        """List persistent volumes for a provider."""
+        _run(_cli.cmd_storage,
+             SimpleNamespace(storage_cmd="list", provider=provider,
+                             config_dir=config_dir))
+
+    @storage_app.command("create")
+    def storage_create(size_gb: float = typer.Option(..., "--size-gb"),
+                       purpose: str = typer.Option("model_weights"),
+                       name: str = typer.Option(""),
+                       attach_to: str = typer.Option(None, "--attach-to"),
+                       provider: str = typer.Option(None),
+                       config_dir: str = typer.Option(None, "--config-dir")):
+        """Create a persistent volume."""
+        _run(_cli.cmd_storage,
+             SimpleNamespace(storage_cmd="create", provider=provider,
+                             size_gb=size_gb, purpose=purpose, name=name,
+                             attach_to=attach_to, config_dir=config_dir))
+
+    @storage_app.command("delete")
+    def storage_delete(volume_id: str,
+                       yes: bool = typer.Option(False, "--yes"),
+                       provider: str = typer.Option(None),
+                       config_dir: str = typer.Option(None, "--config-dir")):
+        """Delete a persistent volume (requires --yes; destroys its data)."""
+        _run(_cli.cmd_storage,
+             SimpleNamespace(storage_cmd="delete", provider=provider,
+                             volume_id=volume_id, yes=yes, config_dir=config_dir))
+
+    app.add_typer(storage_app, name="storage")
+
+    connect_app = typer.Typer(help="Saved endpoint status / fresh probe.")
+
+    @connect_app.command("status")
+    def connect_status(config_dir: str = typer.Option(None, "--config-dir")):
+        """Show saved endpoint + deployment state."""
+        _run(_cli.cmd_connect,
+             SimpleNamespace(connect_cmd="status", config_dir=config_dir))
+
+    @connect_app.command("test")
+    def connect_test(config_dir: str = typer.Option(None, "--config-dir")):
+        """Fresh-probe the saved endpoint."""
+        _run(_cli.cmd_connect,
+             SimpleNamespace(connect_cmd="test", config_dir=config_dir))
+
+    app.add_typer(connect_app, name="connect")
+
+    costs_app = typer.Typer(help="Recorded-cost estimate / provider usage.")
+
+    @costs_app.command("estimate")
+    def costs_estimate(config_dir: str = typer.Option(None, "--config-dir")):
+        """Estimate from the recorded hourly price (client-side only)."""
+        _run(_cli.cmd_costs,
+             SimpleNamespace(costs_cmd="estimate", config_dir=config_dir))
+
+    @costs_app.command("usage")
+    def costs_usage(config_dir: str = typer.Option(None, "--config-dir")):
+        """Provider-reported usage (unsupported unless adapter reports it)."""
+        _run(_cli.cmd_costs,
+             SimpleNamespace(costs_cmd="usage", config_dir=config_dir))
+
+    app.add_typer(costs_app, name="costs")
+
+    @app.command()
+    def config(config_dir: str = typer.Option(None, "--config-dir")):
+        """Show saved config with secrets redacted."""
+        _run(_cli.cmd_config_show,
+             SimpleNamespace(config_cmd="show", config_dir=config_dir))
+
+    @app.command()
+    def logs(config_dir: str = typer.Option(None, "--config-dir")):
+        """Show saved setup steps (redacted)."""
+        _run(_cli.cmd_logs, SimpleNamespace(config_dir=config_dir))
 
     return app
 

@@ -56,6 +56,10 @@ class InstanceSpec:
     disk_gb: float = 80.0
     region: str = ""
     hourly_usd: float = 0.0  # filled from the live offer at selection time
+    # Persistent storage request (brief Phase 2): 0 = none/ephemeral only.
+    # Purpose is explicit so weights/cache/workspace are never confused.
+    persistent_storage_gb: float = 0.0
+    storage_purpose: str = "model_weights"
     image: str = ""
     name: str = "cloudai-inference"
     # Exact provider identifier of the offer the user reviewed (Vast offer
@@ -96,7 +100,28 @@ class Instance:
     gpu_name: str = ""
     gpu_vram_gb: float = 0.0
     region: str = ""
+    # Persistent volume attached at provision ("" = none/ephemeral only).
+    storage_id: str = ""
     raw: dict = field(default_factory=dict)
+
+
+STORAGE_PURPOSES = ("model_weights", "model_cache", "workspace",
+                    "checkpoints", "logs")
+
+
+@dataclass
+class StorageVolume:
+    """Provider-neutral persistent storage record (brief Phase 2)."""
+    id: str
+    provider: str
+    name: str = ""
+    size_gb: float = 0.0
+    purpose: str = "model_weights"  # one of STORAGE_PURPOSES
+    status: str = "available"  # available | attached | detached | deleting
+    attached_instance_id: str = ""
+    persistent: bool = True  # survives compute deletion (never auto-deleted)
+    monthly_usd: float | None = None  # None = unknown/not reported
+    created_at: str = ""
 
 
 # Canonical capability keys (brief Phase 2: capabilities explicit, never
@@ -179,6 +204,40 @@ class CloudProvider(ABC):
     @abstractmethod
     def delete(self, instance_id: str, *, confirm: bool = False) -> None:
         """Destroy an instance. MUST require confirm=True (data loss)."""
+
+    # -- persistent storage (provider-neutral; default: unsupported) -----
+    def _storage_unsupported(self, op: str):
+        raise ProviderError(
+            f"{self.info.display_name} does not support storage operation "
+            f"{op!r} via this adapter yet (capability persistent_storage="
+            f"{self.info.capability('persistent_storage')}). Compute "
+            "provisioning uses provider-ephemeral disk only; nothing was "
+            "created."
+        )
+
+    def list_storage(self) -> list[StorageVolume]:
+        self._storage_unsupported("list")
+
+    def create_storage(self, *, name: str = "", size_gb: float = 10.0,
+                       purpose: str = "model_weights",
+                       attach_to_instance_id: str = "") -> StorageVolume:
+        self._storage_unsupported("create")
+
+    def attach_storage(self, volume_id: str, instance_id: str) -> StorageVolume:
+        self._storage_unsupported("attach")
+
+    def detach_storage(self, volume_id: str) -> StorageVolume:
+        self._storage_unsupported("detach")
+
+    def delete_storage(self, volume_id: str, *, confirm: bool = False) -> None:
+        """Destroy a persistent volume. Separate explicit approval required;
+        deleting compute NEVER calls this implicitly."""
+        self._storage_unsupported("delete")
+
+    def estimate_storage_cost(self, size_gb: float,
+                              purpose: str = "model_weights") -> dict:
+        return {"monthly_usd": None, "size_gb": size_gb, "purpose": purpose,
+                "basis": "unknown -- provider does not report storage pricing to this adapter"}
 
     def guard_paid(self, spec: InstanceSpec, confirm_paid: bool,
                    budget_cap_usd: float, hours_per_day: float = 24.0,

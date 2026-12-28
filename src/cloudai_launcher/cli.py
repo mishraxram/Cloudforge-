@@ -189,6 +189,8 @@ def _setup_request_from_args(args, **overrides) -> SetupRequest:
         budget_cap_usd=args.budget_cap,
         allow_uncapped_budget=getattr(args, "allow_uncapped_budget", False),
         reuse_existing_instance=not getattr(args, "new_instance", False),
+        persistent_storage_gb=getattr(args, "persistent_storage_gb", 0.0) or 0.0,
+        storage_purpose=getattr(args, "storage_purpose", "model_weights") or "model_weights",
         hours_per_day=args.hours_per_day,
         confirm_paid=args.yes_paid,
         mock=args.provider == "mock" or args.engine == "mock",
@@ -414,6 +416,175 @@ def cmd_lifecycle(args) -> int:
     return 0
 
 
+def _cfg_dir(args) -> Path | None:
+    return Path(args.config_dir) if getattr(args, "config_dir", None) else None
+
+
+def cmd_storage(args) -> int:
+    """Provider-neutral storage: list/create/delete (mock-functional today).
+
+    Providers without adapter support say so plainly (exit 2) instead of
+    faking a volume. Delete is destructive and requires --yes; deleting
+    compute never deletes volumes (and vice versa).
+    """
+    from .providers.base import STORAGE_PURPOSES
+
+    cfg = load_config(_cfg_dir(args))
+    provider_name = getattr(args, "provider", None) or cfg.provider or "mock"
+    provider = get_provider(provider_name, _cfg_dir(args))
+    if args.storage_cmd == "list":
+        volumes = provider.list_storage()  # ProviderError if unsupported
+        if not volumes:
+            print(f"No persistent volumes recorded for {provider_name}.")
+            return 0
+        for v in volumes:
+            print(f"{v.id:18s} {v.size_gb:6.0f}GB {v.purpose:14s} "
+                  f"status={v.status} attached_to={v.attached_instance_id or '-'} "
+                  f"monthly={v.monthly_usd if v.monthly_usd is not None else 'unknown'}")
+        return 0
+    if args.storage_cmd == "create":
+        size = float(args.size_gb)
+        if not (size > 0) or size != size or size in (float("inf"),):
+            print("error: --size-gb must be a finite positive number", file=sys.stderr)
+            return 2
+        vol = provider.create_storage(name=args.name or "", size_gb=size,
+                                      purpose=args.purpose,
+                                      attach_to_instance_id=args.attach_to or "")
+        print(f"created volume {vol.id} ({vol.size_gb:.0f} GB, {vol.purpose}, "
+              f"status={vol.status})")
+        return 0
+    if args.storage_cmd == "delete":
+        if not args.yes:
+            print("Refusing to delete a persistent volume without --yes: "
+                  "this destroys the volume and ALL data on it (model "
+                  "weights/workspace). Compute deletion never does this.")
+            return 2
+        provider.delete_storage(args.volume_id, confirm=True)
+        print(f"deleted volume {args.volume_id}")
+        return 0
+    return 2
+
+
+def cmd_instances(args) -> int:
+    """Recorded instances (current + preserved previous), provider-confirmed."""
+    cfg = load_config(_cfg_dir(args))
+    if args.instances_cmd == "show":
+        if not cfg.provider:
+            print("No setup recorded yet.")
+            return 2
+        provider = get_provider(cfg.provider, _cfg_dir(args))
+        inst = provider.get_instance(args.instance_id)  # ProviderError -> exit 2 in main
+        print(f"instance: {inst.id}")
+        print(f"  provider: {inst.provider}  status: {inst.status}")
+        print(f"  gpu:      {inst.gpu_name}  host: {inst.host or '-'}:{inst.ssh_port}")
+        print(f"  hourly:   ${inst.hourly_usd:.4f}  region: {inst.region or '-'}")
+        print(f"  storage:  {inst.storage_id or '(ephemeral only)'}")
+        return 0
+    # list
+    ids = ([cfg.instance_id] if cfg.instance_id else []) + \
+          [i for i in (cfg.previous_instance_ids or []) if i != cfg.instance_id]
+    if not ids:
+        print("No recorded instances. Run `cloudforge init`/`wizard` first.")
+        return 0
+    provider = get_provider(cfg.provider, _cfg_dir(args)) if cfg.provider else None
+    for iid in ids:
+        marker = "current" if iid == cfg.instance_id else "previous (preserved)"
+        status = "unknown"
+        if provider is not None:
+            try:
+                status = provider.get_instance(iid).status
+            except Exception:
+                status = "unconfirmable"
+        print(f"{iid:24s} [{marker}] status={status}")
+    return 0
+
+
+def cmd_connect(args) -> int:
+    """Saved endpoint status/test against the recorded deployment."""
+    cfg = load_config(_cfg_dir(args))
+    if not cfg.endpoint or not cfg.model_id:
+        print("No saved endpoint/model. Run setup first (`cloudforge wizard`).")
+        return 2
+    if args.connect_cmd == "status":
+        print(f"endpoint: {cfg.endpoint}")
+        print(f"model:    {cfg.model_id}")
+        print(f"state:    {cfg.deployment_state or 'unknown'}"
+              + (f" -- {cfg.deployment_detail}" if cfg.deployment_detail else ""))
+        return 0
+    # test: fresh probe (same checks as test-endpoint)
+    result = test_endpoint(cfg.endpoint, cfg.model_id,
+                           api_key=get_secret("CLOUDFORGE_API_KEY")
+                           or get_secret("ASTRA_CLOUD_API_KEY"))
+    for c in result["checks"]:
+        print(f"[{'ok' if c['ok'] else 'FAIL'}] {c['name']}: {c['detail']}")
+    print(f"deployment state is {cfg.deployment_state!r}; "
+          f"probe {'passed' if result['ok'] else 'FAILED'}")
+    return 0 if result["ok"] else 2
+
+
+def cmd_costs(args) -> int:
+    cfg = load_config(_cfg_dir(args))
+    if args.costs_cmd == "usage":
+        print("Provider-reported usage is not available: no adapter exposes "
+              "billing usage (capability billing_usage=no). Estimates below "
+              "are client-side only, NOT a provider invoice ceiling.")
+        return 2
+    if not cfg.provider:
+        print("No setup recorded yet; nothing to estimate.")
+        return 2
+    est = cost_estimate(cfg.hourly_usd, hours_per_day=8)
+    print(f"hourly (compute, recorded): ${cfg.hourly_usd:.4f}")
+    print(f"per day at 8h: ${est['per_day_usd']:.2f}   per 30 days: "
+          f"${est['per_30_days_usd']:.2f}")
+    bd = est["breakdown_per_30_days_usd"]
+    for key in ("compute", "storage_ephemeral", "storage_persistent", "network"):
+        value = bd.get(key)
+        print(f"  {key:22s} ${value:.2f}/30d" if value is not None
+              else f"  {key:22s} unknown (may bill separately)")
+    print(f"  unknown: {'; '.join(bd['unknown'])}")
+    print(f"budget cap recorded: {cfg.budget_cap_usd or 'none (uncapped opt-in)'}")
+    print(est["disclaimer"])
+    return 0
+
+
+def cmd_config_show(args) -> int:
+    cfg = load_config(_cfg_dir(args))
+    data = cfg.to_dict()
+    for key in list(data):
+        if any(s in key.lower() for s in ("token", "secret", "password", "api_key")):
+            data[key] = "***REDACTED***"
+    print(json.dumps(data, indent=2))
+    return 0
+
+
+def cmd_logs(args) -> int:
+    """Saved setup steps (redacted) from dashboard.json, if present."""
+    from .credentials import redact
+
+    cfg_dir = _cfg_dir(args) or default_config_dir()
+    for candidate in (cfg_dir / "dashboard.json",
+                      Path.cwd() / "generated" / "dashboard.json"):
+        if candidate.is_file():
+            try:
+                dash = json.loads(candidate.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                continue
+            secrets = []
+            for env_name in ("CLOUDFORGE_API_KEY", "ASTRA_CLOUD_API_KEY",
+                             "RUNPOD_API_KEY", "VAST_API_KEY"):
+                value = get_secret(env_name, cfg_dir)
+                if value:
+                    secrets.append(value)
+            for step in dash.get("steps", []):
+                line = redact(f"[{step.get('status')}] {step.get('step')}: "
+                              f"{step.get('detail', '')}", secrets)
+                print(line)
+            return 0
+    print("No dashboard log recorded yet (setup writes dashboard.json next "
+          "to the generated remote script). Run `cloudforge init`/`wizard`.")
+    return 2
+
+
 def cmd_offers(args) -> int:
     provider = get_provider(args.provider)
     print(provider.auth_instructions())
@@ -536,6 +707,13 @@ def build_parser() -> argparse.ArgumentParser:
                          "the one recorded in this config dir (default: reuse "
                          "an existing instance for the same offer, if the "
                          "provider confirms it still exists)")
+    sp.add_argument("--persistent-storage-gb", type=float, default=0.0,
+                    help="also create+attach a persistent volume of this size "
+                         "(only where the provider adapter supports it; recorded "
+                         "in the plan otherwise -- never faked)")
+    sp.add_argument("--storage-purpose", default="model_weights",
+                    choices=("model_weights", "model_cache", "workspace",
+                             "checkpoints", "logs"))
     sp.add_argument("--no-agents", action="store_true", help="skip coding-agent configuration")
     sp.add_argument("--force-agent-model", action="store_true")
     sp.add_argument("--ssh-host", default="", help="existing VM host for remote execution")
@@ -601,6 +779,55 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("status", help="dashboard for the saved setup")
     add_common(sp)
     sp.set_defaults(func=cmd_status)
+
+    sp = sub.add_parser("instances", help="recorded instances (current + preserved previous)")
+    isub = sp.add_subparsers(dest="instances_cmd", required=True)
+    _x = isub.add_parser("list"); add_common(_x)
+    _x = isub.add_parser("show")
+    _x.add_argument("instance_id"); add_common(_x)
+    sp.set_defaults(func=cmd_instances)
+
+    sp = sub.add_parser("storage", help="persistent volumes (provider capability-gated)")
+    ssub = sp.add_subparsers(dest="storage_cmd", required=True)
+    _x = ssub.add_parser("list")
+    _x.add_argument("--provider", default=None); add_common(_x)
+    _x = ssub.add_parser("create")
+    _x.add_argument("--provider", default=None)
+    _x.add_argument("--size-gb", type=float, required=True)
+    _x.add_argument("--purpose", default="model_weights",
+                    choices=("model_weights", "model_cache", "workspace",
+                             "checkpoints", "logs"))
+    _x.add_argument("--name", default="")
+    _x.add_argument("--attach-to", default=None)
+    add_common(_x)
+    _x = ssub.add_parser("delete")
+    _x.add_argument("--provider", default=None)
+    _x.add_argument("volume_id")
+    _x.add_argument("--yes", action="store_true",
+                    help="confirm destroying the volume and all its data")
+    add_common(_x)
+    sp.set_defaults(func=cmd_storage)
+
+    sp = sub.add_parser("connect", help="saved endpoint status / fresh probe")
+    csub = sp.add_subparsers(dest="connect_cmd", required=True)
+    _x = csub.add_parser("status"); add_common(_x)
+    _x = csub.add_parser("test"); add_common(_x)
+    sp.set_defaults(func=cmd_connect)
+
+    sp = sub.add_parser("costs", help="recorded-cost estimate / provider usage")
+    ksub = sp.add_subparsers(dest="costs_cmd", required=True)
+    _x = ksub.add_parser("estimate"); add_common(_x)
+    _x = ksub.add_parser("usage"); add_common(_x)
+    sp.set_defaults(func=cmd_costs)
+
+    sp = sub.add_parser("config", help="saved config (secrets redacted)")
+    ksub = sp.add_subparsers(dest="config_cmd", required=True)
+    _x = ksub.add_parser("show"); add_common(_x)
+    sp.set_defaults(func=cmd_config_show)
+
+    sp = sub.add_parser("logs", help="saved setup steps (redacted)")
+    add_common(sp)
+    sp.set_defaults(func=cmd_logs)
 
     sp = sub.add_parser(
         "run",

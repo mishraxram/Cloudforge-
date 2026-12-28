@@ -149,8 +149,11 @@ def test_mock_and_real_providers_declare_core_caps(tmp_path):
         caps = get_provider(name, tmp_path).info.capabilities
         assert caps["offers"] is True and caps["provisioning"] is True
         # Honest gaps stay declared False (not implemented/tested live):
-        assert caps["persistent_storage"] is False
         assert caps["billing_usage"] is False
+    # Mock implements persistent storage (simulated); real adapters don't yet.
+    assert get_provider("mock", tmp_path).info.capabilities["persistent_storage"] is True
+    assert get_provider("runpod", tmp_path).info.capabilities["persistent_storage"] is False
+    assert get_provider("vast", tmp_path).info.capabilities["persistent_storage"] is False
 
 
 def test_providers_command_shows_capabilities(capsys):

@@ -46,6 +46,10 @@ class AppConfig:
     # here so a possibly-billable instance is never silently orphaned --
     # the operator must stop/delete them explicitly in the provider console.
     previous_instance_ids: list[str] = field(default_factory=list)
+    # Persistent storage attached to the deployment ("" / 0 = none).
+    storage_id: str = ""
+    storage_purpose: str = ""
+    persistent_storage_gb: float = 0.0
     # Epoch seconds when the reviewed quote was fetched (0.0 = unknown).
     offer_quoted_at: float = 0.0
     updated_at: str = ""
