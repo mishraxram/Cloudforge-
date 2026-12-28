@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 190" role="img" aria-label="CloudForge — CloudAI Launcher">
+  <title>CloudForge</title>
+  <defs>
+    <linearGradient id="cf-grad" gradientUnits="userSpaceOnUse" x1="40" y1="30" x2="210" y2="170">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="0.55" stop-color="#818cf8"/>
+      <stop offset="1" stop-color="#e879f9"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#cf-grad)">
+    <rect x="44" y="96" width="152" height="62" rx="31"/>
+    <circle cx="88" cy="100" r="35"/>
+    <circle cx="133" cy="81" r="45"/>
+    <circle cx="177" cy="100" r="31"/>
+  </g>
+  <text x="120" y="143" text-anchor="middle" font-family="'DejaVu Sans Mono', Consolas, 'Courier New', monospace" font-size="52" font-weight="bold" fill="#ffffff">&gt;_</text>
+  <path d="M204 14 L209.5 30.5 L226 36 L209.5 41.5 L204 58 L198.5 41.5 L182 36 L198.5 30.5 Z" fill="#fbbf24"/>
+  <circle cx="168" cy="18" r="4" fill="#fbbf24"/>
+  <text x="252" y="102" font-family="Arial, Helvetica, sans-serif" font-size="58" font-weight="800" letter-spacing="3" fill="#0f172a">CLOUDFORGE</text>
+  <text x="255" y="140" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="600" letter-spacing="9" fill="#64748b">CLOUD AI LAUNCHER</text>
+</svg>
