@@ -1,0 +1,23 @@
+{
+  "_comment": "Offline contract fixture shaped from the official RunPod v2 docs (GET /v2/network-volumes, fetched 2026-12-28): https://docs.runpod.io/api-reference-v2/network-volumes/list-network-volumes -- required scope volumes:read; cursor pagination wrapper.",
+  "networkVolumes": [
+    {
+      "id": "2q9m7x4c",
+      "name": "training-dataset",
+      "size": 100,
+      "dataCenter": "US-KS-2",
+      "type": "HIGH_PERFORMANCE"
+    },
+    {
+      "id": "9k2pd8mz",
+      "name": "llm-weights",
+      "size": 200,
+      "dataCenter": "US-KS-2",
+      "type": "STANDARD"
+    }
+  ],
+  "pagination": {
+    "nextCursor": null,
+    "hasNextPage": false
+  }
+}

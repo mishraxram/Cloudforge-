@@ -24,8 +24,8 @@ from ..credentials import get_secret
 from ..errors import NotAuthenticated, ProviderError
 from .base import (PROVENANCE_ESTIMATED, PROVENANCE_PROVIDER,
                    PROVENANCE_UNKNOWN, CloudProvider, Instance, InstanceSpec,
-                   Offer, ProviderInfo, call_with_bounded_retries,
-                   finite_price_or_zero)
+                   Offer, ProviderInfo, StorageVolume,
+                   call_with_bounded_retries, finite_price_or_zero)
 
 API_BASE = "https://console.vast.ai/api/v0"
 DEFAULT_IMAGE = "vastai/base-image:@vastai-automatic-tag"
@@ -299,3 +299,58 @@ class VastProvider(CloudProvider):
         if not confirm:
             raise ProviderError("delete requires confirm=True")
         self._request("DELETE", f"/instances/{instance_id}/")
+
+    # -- persistent storage: local volumes (docs/STORAGE_PROVIDERS.md) ----
+    # Read-only listing from the documented shape (GET /api/v0/volumes ->
+    # {"volumes": [...]}). Create/attach/detach/delete stay DISABLED:
+    # volumes are machine-local, billed by host-set offers, attach only
+    # happens at instance creation (volume_info), and delete destroys
+    # data -- all gated on live verification (zero-cost policy). No API
+    # call is made for disabled operations.
+    def _storage_billable_disabled(self, op: str):
+        raise ProviderError(
+            f"Vast.ai storage operation {op!r} is DISABLED in this build: "
+            "volume create/attach/delete can incur charges or destroy "
+            "data and is gated on live verification per the zero-cost "
+            "policy. No API call was made. Read-only `storage list` is "
+            "available. See docs/STORAGE_PROVIDERS.md.")
+
+    def list_storage(self) -> list[StorageVolume]:
+        payload = self._request("GET", "/volumes")
+        volumes = []
+        for raw in payload.get("volumes", []) if isinstance(payload, dict) else []:
+            if not isinstance(raw, dict):
+                continue
+            instances = raw.get("instances") or []
+            attached_id = ""
+            if instances and isinstance(instances[0], dict):
+                attached_id = str(instances[0].get("id", "") or "")
+            status = str(raw.get("status", "") or "").lower()
+            if not status:
+                status = "attached" if instances else "available"
+            volumes.append(StorageVolume(
+                id=str(raw.get("id", "")), provider=self.name,
+                name=str(raw.get("name", "") or ""),
+                size_gb=float(raw.get("disk_space", 0) or 0),
+                purpose="",  # foreign volumes: purpose unknown
+                status=status, attached_instance_id=attached_id,
+                persistent=True, monthly_usd=None))
+        return volumes
+
+    def create_storage(self, **kw) -> StorageVolume:
+        self._storage_billable_disabled("create")
+
+    def attach_storage(self, volume_id: str, instance_id: str) -> StorageVolume:
+        self._storage_billable_disabled("attach")
+
+    def detach_storage(self, volume_id: str) -> StorageVolume:
+        self._storage_billable_disabled("detach")
+
+    def delete_storage(self, volume_id: str, *, confirm: bool = False) -> None:
+        self._storage_billable_disabled("delete")
+
+    def estimate_storage_cost(self, size_gb: float,
+                              purpose: str = "model_weights") -> dict:
+        return {"monthly_usd": None, "size_gb": size_gb, "purpose": purpose,
+                "basis": "unknown -- Vast volume pricing is set per host "
+                         "offer (search volumes); no documented flat rate"}

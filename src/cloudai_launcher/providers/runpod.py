@@ -25,8 +25,8 @@ from ..credentials import get_secret
 from ..errors import NotAuthenticated, ProviderError
 from .base import (PROVENANCE_ESTIMATED, PROVENANCE_PROVIDER,
                    PROVENANCE_UNKNOWN, CloudProvider, Instance, InstanceSpec,
-                   Offer, ProviderInfo, call_with_bounded_retries,
-                   finite_price_or_zero)
+                   Offer, ProviderInfo, StorageVolume,
+                   call_with_bounded_retries, finite_price_or_zero)
 
 API_BASE = "https://api.runpod.io/v2"
 DEFAULT_IMAGE = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404"
@@ -312,3 +312,61 @@ class RunPodProvider(CloudProvider):
         if not confirm:
             raise ProviderError("delete requires confirm=True")
         self._request("DELETE", f"/pods/{self._quoted(instance_id)}")
+
+    # -- persistent storage: network volumes (docs/STORAGE_PROVIDERS.md) --
+    # Read-only listing is implemented from the documented v2 shape
+    # (GET /v2/network-volumes -> {"networkVolumes": [...]}, scope
+    # volumes:read). Create/attach/detach/delete stay DISABLED: they can
+    # incur charges or destroy data and are gated on live verification
+    # under the zero-cost policy -- no API call is made for them.
+    NETWORK_VOLUME_MONTHLY_USD_PER_GB = 0.09  # documented STANDARD tier rate
+
+    def _storage_billable_disabled(self, op: str):
+        raise ProviderError(
+            f"RunPod storage operation {op!r} is DISABLED in this build: "
+            "creating/attaching/deleting volumes can incur charges "
+            "(network volumes bill hourly from creation until deleted) "
+            "and is gated on live verification per the zero-cost policy. "
+            "No API call was made. Read-only `storage list` is available. "
+            "See docs/STORAGE_PROVIDERS.md.")
+
+    def list_storage(self) -> list[StorageVolume]:
+        payload = self._request("GET", "/network-volumes")
+        volumes = []
+        for raw in payload.get("networkVolumes", []) if isinstance(payload, dict) else []:
+            if not isinstance(raw, dict):
+                continue
+            size = float(raw.get("size", 0) or 0)
+            tier = str(raw.get("type", "") or "")
+            monthly = (size * self.NETWORK_VOLUME_MONTHLY_USD_PER_GB
+                       if tier.upper() == "STANDARD" and size > 0 else None)
+            volumes.append(StorageVolume(
+                id=str(raw.get("id", "")), provider=self.name,
+                name=str(raw.get("name", "") or ""),
+                size_gb=size, purpose="",  # foreign volumes: purpose unknown
+                status="unknown",  # list shape carries no attachment state
+                persistent=True, monthly_usd=monthly))
+        return volumes
+
+    def create_storage(self, **kw) -> StorageVolume:
+        self._storage_billable_disabled("create")
+
+    def attach_storage(self, volume_id: str, instance_id: str) -> StorageVolume:
+        self._storage_billable_disabled("attach")
+
+    def detach_storage(self, volume_id: str) -> StorageVolume:
+        self._storage_billable_disabled("detach")
+
+    def delete_storage(self, volume_id: str, *, confirm: bool = False) -> None:
+        self._storage_billable_disabled("delete")
+
+    def estimate_storage_cost(self, size_gb: float,
+                              purpose: str = "model_weights") -> dict:
+        monthly = float(size_gb) * self.NETWORK_VOLUME_MONTHLY_USD_PER_GB
+        return {"monthly_usd": monthly, "hourly_usd": monthly / 730.0,
+                "size_gb": size_gb, "purpose": purpose,
+                "basis": "documented STANDARD network-volume list price "
+                         "$0.09/GB/month billed hourly from creation until "
+                         "deleted (docs.runpod.io, fetched 2026-12-28); "
+                         "HIGH_PERFORMANCE tier varies by data center; "
+                         "unverified against a live account"}

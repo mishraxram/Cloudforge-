@@ -76,15 +76,20 @@ def test_volume_survives_instance_delete(tmp_path):
     assert volumes[0].attached_instance_id == ""
 
 
-def test_unsupported_provider_storage_says_so():
+def test_unsupported_provider_storage_says_so(monkeypatch):
+    # Updated for the storage-research milestone: read-only listing is
+    # implemented (offline contract tests cover parsing), but every
+    # billable op stays DISABLED and makes no API call.
     provider = RunPodProvider(api_key="test-key")
     assert provider.info.capability("persistent_storage") is False
-    with pytest.raises(ProviderError, match="does not support storage"):
-        provider.list_storage()
-    with pytest.raises(ProviderError, match="does not support storage"):
+    monkeypatch.setattr(provider, "_request",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            AssertionError("HTTP attempted for disabled op")))
+    with pytest.raises(ProviderError, match="DISABLED"):
         provider.create_storage(size_gb=10)
     est = provider.estimate_storage_cost(10)
-    assert est["monthly_usd"] is None  # unknown, never invented
+    assert est["monthly_usd"] == pytest.approx(0.9)  # documented $0.09/GB/mo
+    assert "$0.09/GB/month" in est["basis"]
 
 
 # ------------------------------------------------------------------- setup_flow plumbing
