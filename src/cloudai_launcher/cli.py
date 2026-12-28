@@ -1,0 +1,500 @@
+"""CloudAI Launcher CLI.
+
+One entry point for everything (`cloudai ...`). See README.md for the
+quickstarts. Safety model in one paragraph: paid provisioning requires
+--yes-paid (wizard asks explicitly) and respects --budget-cap; remote
+execution requires --ssh-host + --execute-remote; agent config writes back
+up existing files and never embed literal secrets; the local proxy refuses
+non-localhost binds without an explicit exposure acknowledgement.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import __version__
+from .agents import AGENT_NAMES, get_agent
+from .compatibility import MachineSpec, check as compat_check, recommend
+from .config import load_config, save_config
+from .cost import estimate as cost_estimate
+from .credentials import default_config_dir, get_secret
+from .doctor import run_doctor
+from .engines.adapters import ENGINES, get_engine
+from .errors import CloudAILaunchError
+from .health import probe_anthropic_messages, probe_responses, test_endpoint
+from .mock_server import serve as serve_mock_server
+from .models_registry import get_model, list_models, resolve_custom, search_huggingface
+from .providers import PROVIDER_NAMES, get_provider
+from .providers.base import InstanceSpec
+from .proxy import serve_proxy
+from .remote_bootstrap import generate_remote_setup
+from .setup_flow import SetupRequest, run_setup
+from .tunnel import build_tunnel_command
+
+
+def _fmt_steps(result) -> str:
+    return "\n".join(f"[{s['status']}] {s['step']}: {s['detail']}" for s in result.steps)
+
+
+# --------------------------------------------------------------------------
+def cmd_doctor(args) -> int:
+    report = run_doctor(Path(args.config_dir) if args.config_dir else None)
+    for c in report["checks"]:
+        print(f"[{'ok' if c['ok'] else '!!'}] {c['name']}: {c['detail']}")
+    print("\nNote: 'manual-step-required' for GCP/OCI/AWS is expected in the MVP "
+          "(guided adapters -- see docs/SUPPORTED_MATRIX.md).")
+    return 0
+
+
+def cmd_providers(args) -> int:
+    for name in PROVIDER_NAMES:
+        p = get_provider(name, Path(args.config_dir) if args.config_dir else None)
+        print(f"{p.info.name:8s} {p.info.display_name}")
+        print(f"         free:      {p.info.free_summary}")
+        print(f"         gpu:       {p.info.gpu_summary}")
+        print(f"         auth:      {p.info.auth_summary}")
+        print(f"         automation:{p.info.automation}\n")
+    return 0
+
+
+def cmd_models(args) -> int:
+    if args.models_cmd == "list":
+        for m in list_models(args.tag):
+            print(f"{m.model_id:38s} {m.name} [{m.license}] "
+                  f"Q4={m.weights_gb():.1f}GB ctx={m.context_tokens//1024}K tags={','.join(m.tags)}")
+    elif args.models_cmd == "search":
+        hits = search_huggingface(args.query)
+        if not hits:
+            print("No results (offline, rate-limited, or no match). The curated "
+                  "`cloudai models list` works offline.")
+        for h in hits:
+            print(f"{h['id']:55s} downloads={h['downloads']} likes={h['likes']} "
+                  f"license={h['license']} gated={h['gated']}")
+    elif args.models_cmd == "check":
+        model = get_model(args.model_id) or resolve_custom(args.model_id)
+        machine = MachineSpec(gpu_name=args.gpu, gpu_vram_gb=args.vram,
+                              ram_gb=args.ram, disk_gb=args.disk)
+        result = compat_check(model, machine, quant=args.quant, context_tokens=args.context)
+        print(result.summary())
+        return 0 if result.ok else 2
+    elif args.models_cmd == "recommend":
+        machine = MachineSpec(gpu_name=args.gpu, gpu_vram_gb=args.vram,
+                              ram_gb=args.ram, disk_gb=args.disk)
+        fits = recommend(machine, tag=args.tag)
+        if not fits:
+            print("No catalog model fits at the default 32K context. Try a "
+                  "smaller quant/context or a bigger machine.")
+        for model, res in fits:
+            print(f"{model.model_id:38s} needs ~{res.required_memory_gb:.1f}GB [{model.license}]")
+    return 0
+
+
+def cmd_engines(args) -> int:
+    for e in ENGINES.values():
+        i = e.info
+        print(f"{i.display_name:34s} headless_linux={i.headless_linux} port={i.default_port}")
+        print(f"           formats: {i.model_formats}\n           auth: {i.auth}"
+              f"\n           apis: {i.apis}\n           notes: {i.notes}\n")
+    return 0
+
+
+def cmd_agents(args) -> int:
+    if args.agents_cmd == "list":
+        for name in AGENT_NAMES:
+            a = get_agent(name)
+            print(f"{a.name:12s} {a.display_name:24s} protocol={a.protocol:10s} "
+                  f"binary={a.detect() or 'not found'}")
+    elif args.agents_cmd == "configure":
+        cfg = load_config(Path(args.config_dir) if args.config_dir else None)
+        base = args.base_url or cfg.endpoint
+        model_id = args.model or cfg.model_id
+        if not base or not model_id:
+            print("No endpoint/model configured. Run `cloudai init ...` first "
+                  "or pass --base-url and --model.")
+            return 2
+        for name in args.agent:
+            agent = get_agent(name, write_secret=args.write_secret)
+            if agent.protocol == "responses":
+                probe = probe_responses(base, model_id, get_secret("ASTRA_CLOUD_API_KEY"))
+                print(f"[{ 'ok' if probe['ok'] else '!!'}] {name} prerequisite: {probe['detail']}")
+            if agent.protocol == "anthropic":
+                probe = probe_anthropic_messages(base, model_id, get_secret("ASTRA_CLOUD_API_KEY"))
+                print(f"[{'ok' if probe['ok'] else '!!'}] {name} prerequisite: {probe['detail']}")
+            res = agent.configure(base_url=base, model_id=model_id,
+                                  context_tokens=args.context,
+                                  force_model=args.force)
+            print(f"\n{name}: {res.config_path} changed={res.changed} backup={res.backup_path}")
+            for w in res.warnings:
+                print(f"  warning: {w}")
+            for line in res.instructions:
+                print(f"  {line}")
+            if res.env_snippet:
+                print(res.env_snippet)
+    return 0
+
+
+def _setup_request_from_args(args, **overrides) -> SetupRequest:
+    kwargs = dict(
+        provider_name=args.provider,
+        engine_name=args.engine or "",
+        model_id=args.model,
+        agents=[a.strip() for a in args.agent] if args.agent else [],
+        budget_cap_usd=args.budget_cap,
+        hours_per_day=args.hours_per_day,
+        confirm_paid=args.yes_paid,
+        mock=args.provider == "mock" or args.engine == "mock",
+        dry_run=args.dry_run,
+        configure_agents=not args.no_agents,
+        execute_remote=args.execute_remote,
+        ssh_host=args.ssh_host or "",
+        ssh_user=args.ssh_user,
+        ssh_port=args.ssh_port,
+        force_agent_model=args.force_agent_model,
+        gpu_name_contains=args.gpu or "",
+        context_tokens=args.context,
+        local_port=args.local_port,
+        config_dir=Path(args.config_dir) if args.config_dir else None,
+        output_dir=Path(args.output_dir) if getattr(args, "output_dir", None) else None,
+    )
+    kwargs.update(overrides)
+    return SetupRequest(**kwargs)
+
+
+def cmd_init(args) -> int:
+    result = run_setup(_setup_request_from_args(args))
+    print(_fmt_steps(result))
+    print(f"\nendpoint (agents): {result.endpoint}")
+    print(f"remote setup script: {result.bootstrap_path}")
+    for a in result.agent_results:
+        print(f"\n--- agent {a['agent']} ---")
+        for line in a["instructions"]:
+            print(f"  {line}")
+        if a["env_snippet"]:
+            print(a["env_snippet"])
+        for w in a["warnings"]:
+            print(f"  warning: {w}")
+    if args.json:
+        print("\n" + json.dumps({"steps": result.steps, "plan": result.plan,
+                                  "agents": result.agent_results,
+                                  "endpoint": result.endpoint}, indent=2))
+    return 0
+
+
+def cmd_wizard(args) -> int:
+    from .wizard import run_wizard
+
+    outcome = run_wizard(Path(args.config_dir) if args.config_dir else None,
+                         Path(args.output_dir) if args.output_dir else None)
+    return 0 if not outcome.get("cancelled") else 130
+
+
+def cmd_bootstrap_script(args) -> int:
+    model = get_model(args.model) or resolve_custom(args.model)
+    engine = get_engine(args.engine)
+    script = generate_remote_setup(engine, model)
+    out = Path(args.output)
+    out.write_text(script, encoding="utf-8")
+    print(f"wrote {out} for engine={engine.name} model={model.model_id}")
+    print("Review it, copy to the remote machine, then: bash remote-setup.sh")
+    return 0
+
+
+def cmd_test_endpoint(args) -> int:
+    result = test_endpoint(args.base_url, args.model, args.api_key or get_secret("ASTRA_CLOUD_API_KEY"),
+                           tool_probe=args.tool_probe)
+    for c in result["checks"]:
+        print(f"[{'ok' if c['ok'] else 'FAIL'}] {c['name']}: {c['detail']}")
+    if args.responses_probe:
+        p = probe_responses(args.base_url, args.model, args.api_key or get_secret("ASTRA_CLOUD_API_KEY"))
+        print(f"[{'ok' if p['ok'] else 'FAIL'}] {p['name']}: {p['detail']}  (needed by Codex CLI)")
+    if args.anthropic_probe:
+        p = probe_anthropic_messages(args.base_url, args.model, args.api_key or get_secret("ASTRA_CLOUD_API_KEY"))
+        print(f"[{'ok' if p['ok'] else 'FAIL'}] {p['name']}: {p['detail']}  (needed by Claude Code)")
+    return 0 if result["ok"] else 2
+
+
+def cmd_serve_mock(args) -> int:
+    server = serve_mock_server(args.model, args.host, args.port, args.api_key)
+    print(f"mock inference server (TEST DOUBLE, not a real model) on "
+          f"http://{args.host}:{args.port}/v1 model={args.model}")
+    print("Press Ctrl-C to stop.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def cmd_proxy(args) -> int:
+    upstream_key = args.upstream_key or (
+        get_secret(args.upstream_key_env) if args.upstream_key_env else None)
+    server = serve_proxy(
+        args.upstream, args.token, listen_host=args.host, listen_port=args.port,
+        upstream_key=upstream_key, allow_nonlocal_bind=args.i_understand_exposure)
+    print(f"proxy on http://{args.host}:{args.port} -> {args.upstream}")
+    print("Agents use this local URL + the local token; the upstream key is "
+          "injected by the proxy and never reaches agent configs.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def cmd_tunnel(args) -> int:
+    argv = build_tunnel_command(args.host, ssh_user=args.ssh_user,
+                                ssh_port=args.ssh_port, remote_port=args.remote_port,
+                                local_port=args.local_port, identity_file=args.identity)
+    print(" ".join(argv))
+    print(f"After connecting, agents use http://127.0.0.1:{args.local_port}/v1")
+    if args.print_only:
+        return 0
+    import subprocess
+
+    return subprocess.run(argv).returncode
+
+
+def cmd_status(args) -> int:
+    cfg = load_config(Path(args.config_dir) if args.config_dir else None)
+    if not cfg.provider:
+        print("No setup recorded yet. Run `cloudai wizard` or `cloudai init --provider mock`.")
+        return 0
+    est = cost_estimate(cfg.hourly_usd, hours_per_day=8)
+    print("CloudAI Launcher dashboard")
+    print(f"  provider:  {cfg.provider}{' (MOCK)' if cfg.mock else ''}")
+    print(f"  instance:  {cfg.instance_id or '(guided/manual)'} @ {cfg.instance_host or '-'}")
+    print(f"  gpu:       {cfg.gpu_name} ({cfg.gpu_vram_gb} GB VRAM)")
+    print(f"  engine:    {cfg.engine}")
+    print(f"  model:     {cfg.model_id}")
+    print(f"  endpoint:  {cfg.endpoint}")
+    print(f"  agents:    {', '.join(cfg.agents) or '(none)'}")
+    print(f"  cost:      ${cfg.hourly_usd:.2f}/hr running "
+          f"(~${est['per_day_usd']:.2f} at 8h/day) budget cap ${cfg.budget_cap_usd:.0f}")
+    print(f"  updated:   {cfg.updated_at}")
+    if cfg.instance_id and not cfg.mock:
+        try:
+            provider = get_provider(cfg.provider)
+            inst = provider.get_instance(cfg.instance_id)
+            print(f"  live status: {inst.status}")
+        except Exception as exc:
+            print(f"  live status: unavailable ({exc})")
+    return 0
+
+
+def cmd_lifecycle(args) -> int:
+    config_dir = Path(args.config_dir) if args.config_dir else None
+    cfg = load_config(config_dir)
+    if not cfg.instance_id:
+        print("No recorded instance. For guided providers (gcp/oci/aws), "
+              "start/stop/delete in the provider console/CLI.")
+        return 2
+    provider = get_provider(cfg.provider, config_dir)
+    if args.lifecycle_cmd == "start":
+        inst = provider.start(cfg.instance_id)
+        print(f"instance {inst.id}: {inst.status}")
+    elif args.lifecycle_cmd == "stop":
+        inst = provider.stop(cfg.instance_id)
+        print(f"instance {inst.id}: {inst.status} (storage may still bill -- "
+              "check your provider; delete to stop all charges)")
+    elif args.lifecycle_cmd == "delete":
+        if not args.yes:
+            print("Refusing to delete without --yes (this destroys the instance and disks).")
+            return 2
+        provider.delete(cfg.instance_id, confirm=True)
+        cfg.instance_id = ""
+        save_config(cfg, config_dir)
+        print(f"instance deleted: {cfg.instance_id or '(cleared from config)'}")
+    return 0
+
+
+def cmd_offers(args) -> int:
+    provider = get_provider(args.provider)
+    print(provider.auth_instructions())
+    print()
+    ok, detail = provider.is_authenticated()
+    print(f"authenticated: {ok} -- {detail}\n")
+    for offer in provider.list_offers(min_vram_gb=args.min_vram):
+        s = offer.spec
+        print(f"{s.gpu_name:28s} VRAM={s.gpu_vram_gb:.0f}GB RAM={s.ram_gb:.0f}GB "
+              f"${s.hourly_usd:.2f}/hr  {offer.notes}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="cloudai",
+        description="CloudAI Launcher: run open-weight models on cloud GPUs, "
+                    "drive them from local coding agents.")
+    p.add_argument("--version", action="version", version=f"cloudai {__version__}")
+    sub = p.add_subparsers(dest="command")
+
+    def add_common(sp):
+        sp.add_argument("--config-dir", default=None,
+                        help="app config/state dir (default: OS config dir)")
+
+    sp = sub.add_parser("doctor", help="check local readiness + provider/agent visibility")
+    add_common(sp)
+    sp.set_defaults(func=cmd_doctor)
+
+    sp = sub.add_parser("providers", help="compare cloud providers honestly")
+    add_common(sp)
+    sp.set_defaults(func=cmd_providers)
+
+    sp = sub.add_parser("offers", help="live offers + auth steps for one provider")
+    sp.add_argument("provider", choices=PROVIDER_NAMES)
+    sp.add_argument("--min-vram", type=float, default=0.0)
+    sp.set_defaults(func=cmd_offers)
+
+    sp = sub.add_parser("models", help="model catalog, search, fit checks")
+    msub = sp.add_subparsers(dest="models_cmd", required=True)
+    x = msub.add_parser("list")
+    x.add_argument("--tag", default=None, help="coding|reasoning|general|agentic")
+    x = msub.add_parser("search")
+    x.add_argument("query")
+    x = msub.add_parser("check", help="will this model fit this machine?")
+    x.add_argument("model_id")
+    x.add_argument("--gpu", default="custom")
+    x.add_argument("--vram", type=float, default=24.0)
+    x.add_argument("--ram", type=float, default=32.0)
+    x.add_argument("--disk", type=float, default=100.0)
+    x.add_argument("--quant", default=None)
+    x.add_argument("--context", type=int, default=None)
+    x = msub.add_parser("recommend")
+    x.add_argument("--gpu", default="custom")
+    x.add_argument("--vram", type=float, default=24.0)
+    x.add_argument("--ram", type=float, default=32.0)
+    x.add_argument("--disk", type=float, default=100.0)
+    x.add_argument("--tag", default="coding")
+    sp.set_defaults(func=cmd_models)
+
+    sp = sub.add_parser("engines", help="inference engine comparison")
+    sp.set_defaults(func=cmd_engines)
+
+    sp = sub.add_parser("agents", help="coding-agent adapters")
+    asub = sp.add_subparsers(dest="agents_cmd", required=True)
+    asub.add_parser("list")
+    x = asub.add_parser("configure", help="configure agents for the saved/current endpoint")
+    x.add_argument("agent", nargs="+", choices=AGENT_NAMES)
+    x.add_argument("--base-url", default=None)
+    x.add_argument("--model", default=None)
+    x.add_argument("--context", type=int, default=32768)
+    x.add_argument("--force", action="store_true", help="also switch the agent's default model/provider")
+    x.add_argument("--write-secret", action="store_true",
+                   help="Claude Code only: write token into settings.json (discouraged)")
+    x.add_argument("--config-dir", default=None,
+                   help="app config/state dir (default: OS config dir)")
+    sp.set_defaults(func=cmd_agents)
+
+    sp = sub.add_parser("wizard", help="interactive step-by-step setup (steps 1-9)")
+    add_common(sp)
+    sp.add_argument("--output-dir", default=None)
+    sp.set_defaults(func=cmd_wizard)
+
+    sp = sub.add_parser("init", help="non-interactive setup (mock by default-safe flags)")
+    sp.add_argument("--provider", default="mock", choices=PROVIDER_NAMES)
+    sp.add_argument("--engine", default="", help="ollama|vllm|llama.cpp|sglang|lmstudio|mock")
+    sp.add_argument("--model", default="qwen2.5-coder-7b-q4_k_m",
+                    help="catalog id, HF id (owner/name), or custom id")
+    sp.add_argument("--agent", action="append", default=[],
+                    help="coding agent to configure (repeatable): " + ",".join(AGENT_NAMES))
+    sp.add_argument("--gpu", default="", help="substring filter for the GPU offer, e.g. 4090")
+    sp.add_argument("--local-port", type=int, default=11434,
+                    help="local tunnel/proxy port agents will use (default 11434; mock demo uses 11435)")
+    sp.add_argument("--context", type=int, default=32768,
+                    help="assumed context tokens for the VRAM/KV-cache fit check (default 32768)")
+    sp.add_argument("--budget-cap", type=float, default=0.0, help="max USD per 30 days (0 = no cap)")
+    sp.add_argument("--hours-per-day", type=float, default=8.0)
+    sp.add_argument("--yes-paid", action="store_true",
+                    help="explicitly confirm creating PAID resources")
+    sp.add_argument("--dry-run", action="store_true",
+                    help="plan + generate remote script only; no provisioning, no agent edits")
+    sp.add_argument("--no-agents", action="store_true", help="skip coding-agent configuration")
+    sp.add_argument("--force-agent-model", action="store_true")
+    sp.add_argument("--ssh-host", default="", help="existing VM host for remote execution")
+    sp.add_argument("--ssh-user", default="ubuntu")
+    sp.add_argument("--ssh-port", type=int, default=22)
+    sp.add_argument("--execute-remote", action="store_true",
+                    help="actually run the bootstrap script over SSH (off by default)")
+    sp.add_argument("--output-dir", default=None)
+    sp.add_argument("--json", action="store_true")
+    add_common(sp)
+    sp.set_defaults(func=cmd_init)
+
+    sp = sub.add_parser("bootstrap-script", help="generate the remote setup script only")
+    sp.add_argument("--engine", default="ollama")
+    sp.add_argument("--model", default="qwen3-coder-30b-a3b-q4_k_m")
+    sp.add_argument("--output", default="remote-setup.sh")
+    sp.set_defaults(func=cmd_bootstrap_script)
+
+    sp = sub.add_parser("test-endpoint", help="verify /models, chat, streaming (+protocol probes)")
+    sp.add_argument("--base-url", required=True)
+    sp.add_argument("--model", required=True)
+    sp.add_argument("--api-key", default=None)
+    sp.add_argument("--tool-probe", action="store_true")
+    sp.add_argument("--responses-probe", action="store_true", help="also probe POST /v1/responses (Codex)")
+    sp.add_argument("--anthropic-probe", action="store_true", help="also probe POST /v1/messages (Claude Code)")
+    sp.set_defaults(func=cmd_test_endpoint)
+
+    sp = sub.add_parser("serve-mock", help="run the local mock inference server (tests/demo only)")
+    sp.add_argument("--model", default="qwen2.5-coder-7b-q4_k_m")
+    sp.add_argument("--host", default="127.0.0.1")
+    sp.add_argument("--port", type=int, default=11435)
+    sp.add_argument("--api-key", default=None)
+    sp.set_defaults(func=cmd_serve_mock)
+
+    sp = sub.add_parser("proxy", help="authenticated local proxy in front of a tunnel/endpoint")
+    sp.add_argument("--upstream", required=True, help="e.g. http://127.0.0.1:11434/v1 via SSH tunnel")
+    sp.add_argument("--token", required=True, help="local token agents must present")
+    sp.add_argument("--host", default="127.0.0.1")
+    sp.add_argument("--port", type=int, default=4000)
+    sp.add_argument("--upstream-key", default=None, help="key injected upstream (prefer --upstream-key-env)")
+    sp.add_argument("--upstream-key-env", default=None, help="env var holding the upstream key")
+    sp.add_argument("--i-understand-exposure", action="store_true",
+                    help="allow non-localhost bind (only behind TLS; see SECURITY.md)")
+    sp.set_defaults(func=cmd_proxy)
+
+    sp = sub.add_parser("tunnel", help="SSH tunnel to the remote engine (localhost only)")
+    sp.add_argument("--host", required=True)
+    sp.add_argument("--ssh-user", default="ubuntu")
+    sp.add_argument("--ssh-port", type=int, default=22)
+    sp.add_argument("--remote-port", type=int, default=11434)
+    sp.add_argument("--local-port", type=int, default=11434)
+    sp.add_argument("--identity", default=None)
+    sp.add_argument("--print-only", action="store_true")
+    sp.set_defaults(func=cmd_tunnel)
+
+    sp = sub.add_parser("status", help="dashboard for the saved setup")
+    add_common(sp)
+    sp.set_defaults(func=cmd_status)
+
+    for name, help_text in (("start", "start the recorded instance"),
+                            ("stop", "stop the recorded instance"),
+                            ("delete", "delete the recorded instance (requires --yes)")):
+        sp = sub.add_parser(name, help=help_text)
+        if name == "delete":
+            sp.add_argument("--yes", action="store_true")
+        add_common(sp)
+        sp.set_defaults(func=cmd_lifecycle, lifecycle_cmd=name)
+
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "command", None):
+        parser.print_help()
+        return 2
+    try:
+        return args.func(args)
+    except CloudAILaunchError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except BrokenPipeError:
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,22 @@
+# Reference only -- the generated remote-setup.sh (cloudai bootstrap-script)
+# is the supported path: it binds 127.0.0.1, checks disk/GPU and health-checks.
+# If you adapt this file, KEEP the localhost binding. Ollama has no auth:
+# never publish 11434 to the internet.
+services:
+  ollama:
+    image: ollama/ollama
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    environment:
+      OLLAMA_HOST: "0.0.0.0:11434"   # inside the container network only
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+volumes:
+  ollama-data:
