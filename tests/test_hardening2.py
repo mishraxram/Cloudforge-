@@ -208,8 +208,13 @@ def test_cli_run_dry_run_executes_nothing(tmp_path, capsys):
     bindir.mkdir()
     marker = tmp_path / "EXECUTED"
     fake = bindir / "opencode"
-    fake.write_text(f"#!/bin/sh\ntouch {marker}\nexit 0\n")
-    fake.chmod(0o755)
+    if os.name == "posix":
+        fake.write_text(f"#!/bin/sh\ntouch {marker}\nexit 0\n")
+        fake.chmod(0o755)
+    else:  # Windows: .cmd shim (shutil.which honours PATHEXT)
+        (bindir / "opencode.cmd").write_text(
+            f"@echo off\r\ntype nul > \"{marker}\"\r\nexit /b 0\r\n",
+            encoding="utf-8")
     env = dict(os.environ)
     env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
     old = {k: env.get(k) for k in ("PATH",)}

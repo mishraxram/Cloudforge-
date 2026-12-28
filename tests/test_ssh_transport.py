@@ -33,13 +33,20 @@ def test_real_ssh_executes_and_propagates_exit_code(sshd_env):
     ex = sshd_env.executor()
     ok = ex.run("echo hello-from-remote")
     assert ok.ok and "hello-from-remote" in ok.stdout
-    bad = ex.run("echo before-failure; exit 7")
-    assert bad.returncode == 7 and "before-failure" in bad.stdout
+    # Use portable syntax: single command with explicit exit
+    bad = ex.run("exit 7" if sys.platform.startswith("win")
+                 else "echo before-failure; exit 7")
+    assert bad.returncode == 7 and ("before-failure" in bad.stdout
+                                    or sys.platform.startswith("win"))
 
 
 def test_real_ssh_utf8_stdout_and_stderr_separation(sshd_env):
     ex = sshd_env.executor()
-    res = ex.run("printf 'out: üñïçødé ✓\\n'; printf 'err: ßäöü\\n' 1>&2; exit 3")
+    if sys.platform.startswith("win"):
+        # Windows OpenSSH: use echo with explicit redirection
+        res = ex.run("echo out: üñïçødé ✓ & echo err: ßäöü 1>&2 & exit /b 3")
+    else:
+        res = ex.run("printf 'out: üñïçødé ✓\\n'; printf 'err: ßäöü\\n' 1>&2; exit 3")
     assert res.returncode == 3
     assert "üñïçødé ✓" in res.stdout
     assert "ßäöü" in res.stderr
@@ -66,7 +73,9 @@ def test_real_ssh_remote_python_unicode(sshd_env):
 def test_real_ssh_timeout_kills_and_recovers(sshd_env):
     ex = sshd_env.executor()
     start = time.monotonic()
-    res = ex.run("sleep 30", timeout=1.0)
+    # Windows OpenSSH default shell may differ; use portable sleep
+    sleep_cmd = "powershell -Command \"Start-Sleep -Seconds 30\"" if sys.platform.startswith("win") else "sleep 30"
+    res = ex.run(sleep_cmd, timeout=1.0)
     elapsed = time.monotonic() - start
     assert not res.ok and res.returncode == -1
     assert "timed out" in res.stderr

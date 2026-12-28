@@ -162,8 +162,12 @@ def test_run_command_argv_forwarding_both_clis(tmp_path, monkeypatch):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     fake = bindir / "opencode"
-    fake.write_text("#!/bin/sh\necho \"argv:$@\"\nexit 5\n")
-    fake.chmod(0o755)
+    if _os.name == "posix":
+        fake.write_text("#!/bin/sh\necho \"argv:$@\"\nexit 5\n")
+        fake.chmod(0o755)
+    else:  # Windows: .cmd shim (shutil.which honours PATHEXT)
+        (bindir / "opencode.cmd").write_text(
+            "@echo off\r\necho argv:%*\r\nexit /b 5\r\n", encoding="utf-8")
     env = dict(_os.environ)
     env["PATH"] = str(bindir) + _os.pathsep + env.get("PATH", "")
     from pathlib import Path as _P

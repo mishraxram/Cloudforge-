@@ -235,7 +235,11 @@ class LocalSshd:
         try:
             if self.pid_file.is_file():
                 pid = int(self.pid_file.read_text(encoding="utf-8").strip())
-                os.kill(pid, 15)
+                if sys.platform.startswith("win"):
+                    # Windows: terminate via taskkill (POSIX signals don't exist)
+                    _run(["taskkill", "/PID", str(pid), "/F"])
+                else:
+                    os.kill(pid, 15)
         except (OSError, ValueError):
             pass
         if self._proc is not None:
