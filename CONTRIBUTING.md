@@ -46,6 +46,41 @@ Each adapter is a small class behind a documented interface:
 
 Match the style of neighbouring adapters; every new adapter needs a test.
 
+## Branch & merging workflow
+
+`main` is **protected**: nobody pushes to it directly. Code lands there only
+through a **pull request whose CI is green** (the `all-green` gate job must
+pass — it requires every test-matrix leg plus the shell-syntax job).
+
+```text
+feature/fix branches ──PR──▶ development ──release PR──▶ main (protected)
+        (off development)      (integration)               (tags/releases)
+```
+
+1. Branch off `development`: `git checkout development && git pull && git checkout -b feature/my-thing`
+2. Work there; push and open a PR **into `development`**.
+3. CI runs on every push/PR. Fix failures *on the feature branch* — never
+   commit fixes directly to `development` or `main` to make CI pass.
+4. When `development` is release-ready, open a **release PR
+   `development → main`**. `main` additionally requires the branch to be
+   up to date with the PR's base (strict status checks), so merge `main`
+   into `development` first if GitHub asks.
+5. After merging to `main`, tag releases as `vX.Y.Z` (the release workflow
+   builds and publishes them).
+
+**One-time setup** (maintainer, needs admin `gh` auth):
+
+```bash
+bash scripts/setup_protection.sh   # creates `development`, protects `main`
+```
+
+Equivalent manual path: repo **Settings → Branches → Add rule** for `main`
+with *Require a pull request before merging*, *Require status checks
+(all-green, strict)*, *Require branches to be up to date*, and force-push /
+deletion disabled. `enforce_admins` is left off so the owner keeps an
+emergency bypass — use it only for genuine emergencies, and follow up with
+a normal PR.
+
 ## Pull requests
 
 - One logical change per PR; describe what you verified (commands + output).

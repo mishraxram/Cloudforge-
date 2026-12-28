@@ -8,6 +8,13 @@ All notable changes are documented here. Format follows
 
 ### Added
 
+- Branch workflow: `all-green` CI gate job (single required status check
+  aggregating the full test matrix + shell-syntax), `development`
+  integration branch in the CI triggers, `scripts/setup_protection.sh`
+  (one-time, idempotent maintainer script that creates `development` and
+  enables `main` branch protection: PR required, strict + `all-green`
+  checks, no force-push/deletion), and the workflow documented in
+  `CONTRIBUTING.md#branch--merging-workflow`.
 - Brand identity: committed CloudForge logo (mark + light/dark wordmark
   lockups in `assets/`), a 1280×640 GitHub social-preview image and a
   wizard screenshot for the README hero, all generated reproducibly by

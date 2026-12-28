@@ -1,3 +1,5 @@
+> **Base branch:** feature work targets **`development`**; only release PRs (`development → main`) target `main` (protected — requires green `all-green` CI). See `CONTRIBUTING.md`.
+
 ## What this changes
 
 <!-- One or two sentences. Link related issues. -->
