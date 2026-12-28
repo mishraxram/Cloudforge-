@@ -22,21 +22,46 @@ were created, no cloud resources were provisioned for this research.
 | Provider | Category | Free CPU/RAM/storage reality | Arch | Region/capacity notes |
 |---|---|---|---|---|
 | mock | FREE (simulated) | Simulated offers; nothing created or billed | any | n/a — local simulator only |
-| oci (Oracle Always Free) | FREE WITH LIMITS | A1.Flex Arm 2 OCPU / 12 GB (1,500 OCPU-h + 9,000 GB-h/mo); E2.1.Micro AMD 1/8 OCPU / 1 GB ×2; 200 GB block-volume pool (boot+block) + 20 GB object storage; **no GPU** | arm64 + x86_64 | **Home region only**; A1 any AD except South Korea North (Chuncheon); "out of host capacity" is temporary — retry ADs/times, never upgrade to PAYG to chase it. **Idle reclamation**: 7-day p95 CPU <20% AND network <20% AND (A1) memory <20% → may be reclaimed |
+| oci (Oracle Always Free) | FREE WITH LIMITS ⚠️ | A1.Flex Arm 2 OCPU / 12 GB (1,500 OCPU-h + 9,000 GB-h/mo); E2.1.Micro AMD 1/8 OCPU / 1 GB ×2; 200 GB block-volume pool (boot+block) + 20 GB object storage; **no GPU**. **⚠️ New-account signup requires payment-method verification (temporary authorization may occur) — NOT an eligible option under the zero-payment-method policy; existing tenancy only, after confirming no paid resources / no billing exposure** | arm64 + x86_64 | **Home region only**; A1 any AD except South Korea North (Chuncheon); "out of host capacity" is temporary — retry ADs/times, never upgrade to PAYG to chase it. **Idle reclamation**: 7-day p95 CPU <20% AND network <20% AND (A1) memory <20% → may be reclaimed |
 | gcp | TRIAL / CREDIT | $300/90-day trial **excludes GPUs** (no attach, no quota raises); always-free e2-micro has no GPU | x86_64 | GPU needs billing account + per-region quota (starts 0) = paid path |
 | aws | TRIAL / CREDIT | 12-month intro credits cover select services; GPU instances start at 0 quota pending approved increase | x86_64 (+ Graviton) | Billed once trial/credit allowances end |
 | runpod | PAID | Per-second billing; no free GPU tier; volumes $0.09/GB/mo from creation | x86_64 | Prepaid balance required |
 | vast | PAID | Prepaid credits; host-set hourly prices; no free tier | x86_64 | Prepaid balance required |
 
-### Oracle Always Free — guided onboarding (honest automation boundary)
+### Oracle Always Free — eligibility disclosure (read first)
+
+Oracle stays **FREE WITH LIMITS** as a *resource* category — but that
+category describes the resources, not the signup. Explicit metadata on
+the registry entry (`free_tier.FreeTierInfo`, surfaced by
+`providers`, `init --free-only` step records, and
+`assert_free_only` evidence):
+
+- `payment_method_required = True` — Oracle signup requires
+  payment-method verification.
+- `verification_authorization` — the verification **may place a
+  temporary authorization on the card (later reversed)**. Always Free
+  resources remain $0, but the signup step is not zero-payment.
+- `signup_restrictions` — under CloudForge's **zero-payment-method
+  policy, creating a new Oracle account is NOT recommended and is not
+  an eligible free-only option**. An **existing** Always Free tenancy
+  may be used only after the user confirms it has **no paid resources
+  and no outstanding billing exposure** (no Pay-As-You-Go upgrade).
+- `resource_limits` — the full entitlement, spelled out (home region
+  only; beyond limits = billed).
+- `eligibility_verified_at = 2026-12-28` — when these facts were last
+  checked against official docs.
+
+CloudForge **never automatically upgrades** an Oracle account and
+never creates accounts or instances.
+
+### Guided onboarding (existing tenancy; honest automation boundary)
 
 CloudForge **never creates** the Oracle instance, account, or billing
-profile. You do it yourself in the OCI console; CloudForge then guides
-and connects:
+profile — and never upgrades one. With an existing, confirmed-free
+tenancy you create the instance yourself in the OCI console;
+CloudForge then guides and connects:
 
-1. Free account at oracle.com/cloud/free (signup may request
-   payment-method verification; Always Free resources remain $0).
-2. Console → Compute → Create instance in your **home region**:
+1. Console → Compute → Create instance in your **home region**:
    `VM.Standard.A1.Flex` (Arm, 2 OCPU / 12 GB), an AD other than
    Chuncheon, image labelled *Always Free-eligible*, boot volume inside
    the shared 200 GB pool, your SSH public key attached.
@@ -162,6 +187,76 @@ making TOFU entries unattributable by hostname); otherwise `unknown`.
 bind loopback on the remote, the tunnel forwards to a localhost port,
 and the proxy binds non-localhost only behind the explicit
 `--i-understand-exposure` flag (see `docs/SECURITY.md`).
+
+## End-to-end deployment checklist (existing free Linux VM)
+
+For an **existing** Always Free VM (see disclosure above — existing
+tenancy confirmed free of paid resources/billing exposure). Every step
+is explicit and verified; nothing is silently created or exposed.
+
+**0. Precondition — tenancy confirmation.** In the OCI console confirm:
+account is Always Free (no PAYG upgrade), no paid resources, no
+outstanding charges. CloudForge never creates/upgrades accounts.
+
+**1. SSH fingerprint verification** (never `accept-new` as a shortcut):
+
+```bash
+cloudai ssh fingerprint --host <vm-ip>
+# compare SHA256 fingerprint with the instance details page in the console
+cloudai ssh trust --host <vm-ip> --fingerprint SHA256:<console-value>
+cloudai ssh status --host <vm-ip>        # expect: verified ...
+```
+
+Verified hosts are then enforced automatically (pin file +
+`StrictHostKeyChecking=yes`) by the executor and tunnel.
+
+**2. Engine bootstrap** (remote install; engine binds loopback only):
+
+```bash
+cloudai engine install --engine ollama --ssh-host <vm-ip> --ssh-user ubuntu --identity-file ~/.ssh/id_ed25519
+cloudai engine start   --engine ollama --ssh-host <vm-ip> --ssh-user ubuntu --identity-file ~/.ssh/id_ed25519
+cloudai engine health  --engine ollama --ssh-host <vm-ip> --ssh-user ubuntu --identity-file ~/.ssh/id_ed25519
+```
+
+**3. Remote model download** (to the VM's persistent storage — never
+downloaded to your laptop in this flow; 7B-Q4 class suits 12 GB):
+
+```bash
+cloudai remote-model download --model qwen2.5-coder-7b-q4_k_m --engine ollama --ssh-host <vm-ip> --ssh-user ubuntu --identity-file ~/.ssh/id_ed25519
+cloudai remote-model verify   --model qwen2.5-coder-7b-q4_k_m --engine ollama --ssh-host <vm-ip> --ssh-user ubuntu --identity-file ~/.ssh/id_ed25519
+```
+
+**4. Inference test** (remote loopback health, then through the tunnel
+in step 5): `engine health` above proves the remote engine answers on
+`127.0.0.1`; after tunnelling:
+
+```bash
+cloudai test-endpoint --base-url http://127.0.0.1:11434/v1 --model qwen2.5-coder-7b-q4_k_m
+```
+
+**5. Secure tunnel** (localhost only; verified host-key mode):
+
+```bash
+cloudai tunnel --host <vm-ip> --ssh-user ubuntu --identity-file ~/.ssh/id_ed25519 --strict-host-key-checking verified --known-hosts-file <pin path printed by ssh trust>
+```
+
+Agents now reach inference at `http://127.0.0.1:11434/v1`. Nothing is
+bound publicly on either side.
+
+**6. Local OpenCode connection:**
+
+```bash
+cloudai agents configure opencode --base-url http://127.0.0.1:11434/v1 --model qwen2.5-coder-7b-q4_k_m
+# launch OpenCode in your project; send a smoke-test prompt and confirm
+# replies come through the tunnel (exit the tunnel and it must stop)
+```
+
+Honesty note: this checklist was assembled from the verified command
+surface and exercised in simulation/loopback tests; a live run against
+a real Always Free VM has **not** been performed (would need the
+user's own existing tenancy). Steps fail loudly rather than faking
+success — e.g. capacity errors, fingerprint mismatches, and engine
+health failures all stop the flow.
 
 ## Evidence labels
 

@@ -87,6 +87,19 @@ def cmd_providers(args) -> int:
                 extras.append(f"idle: {rec.idle_reclamation}")
             for extra in extras:
                 print(f"         {extra}")
+            if rec.payment_method_required:
+                print(f"         payment:   SIGNUP requires payment-method "
+                      f"verification (temporary authorization may occur). "
+                      f"New accounts NOT recommended under the "
+                      f"zero-payment-method policy; existing tenancy only, "
+                      f"after confirming no paid resources / no billing "
+                      f"exposure. CloudForge never creates or upgrades "
+                      f"accounts.")
+                if rec.resource_limits:
+                    print(f"         limits:    {rec.resource_limits}")
+                if rec.eligibility_verified_at:
+                    print(f"         verified:  eligibility facts checked "
+                          f"{rec.eligibility_verified_at} (official docs)")
         print()
     print("non-VM free options (NOT provisionable SSH hosts):")
     for key, rec in {**SHARED_INFERENCE_OPTIONS, **EXCLUDED_OPTIONS}.items():

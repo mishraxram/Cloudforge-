@@ -60,6 +60,18 @@ class FreeTierInfo:
     idle_reclamation: str = ""
     eligibility_notes: str = ""
     simulated: bool = False
+    # Explicit signup/billing-exposure disclosure metadata (eligibility
+    # correction). Defaults keep non-Oracle entries honest-by-omission;
+    # Oracle opt-in below discloses that NEW signups require a payment
+    # method (possibly with a temporary verification authorization), so
+    # under the zero-payment-method policy they are NOT recommended --
+    # only pre-existing tenancies confirmed free of paid resources and
+    # billing exposure are usable.
+    payment_method_required: bool = False
+    verification_authorization: str = ""  # temporary-auth disclosure
+    signup_restrictions: str = ""         # who must NOT sign up, and why
+    resource_limits: str = ""             # entitlement limits, spelled out
+    eligibility_verified_at: str = ""     # ISO date these facts were checked
 
     @property
     def label(self) -> str:
@@ -87,10 +99,36 @@ PROVIDER_FREE_TIERS: dict[str, FreeTierInfo] = {
         idle_reclamation="Idle Always Free instances may be reclaimed: over "
                          "7 days, p95 CPU <20% AND network <20% AND (A1 "
                          "only) memory <20% deems an instance idle.",
-        eligibility_notes="Free account; Oracle signup may ask for payment-"
-                          "method verification -- Always Free resources "
-                          "remain $0. $300/30-day trial credits are a "
-                          "separate TRIAL bucket and excluded by --free-only."),
+        eligibility_notes="DISCLOSURE: new-account signup requires "
+                            "payment-method verification (temporary "
+                            "authorization may occur) -- NOT recommended "
+                            "under the zero-payment-method policy. An "
+                            "EXISTING Always Free tenancy may be used "
+                            "after confirming it has no paid resources "
+                            "and no outstanding billing exposure. "
+                            "$300/30-day trial credits are a separate "
+                            "TRIAL bucket, excluded by --free-only.",
+        payment_method_required=True,
+        verification_authorization="Oracle signup payment-method "
+            "verification MAY place a temporary authorization on the "
+            "card provided (later reversed). The Always Free resources "
+            "themselves remain $0, but the signup verification step is "
+            "not zero-payment.",
+        signup_restrictions="NEW accounts: signup requires payment-"
+            "method verification, so creating a new Oracle account is "
+            "NOT recommended and is not an eligible option under the "
+            "zero-payment-method policy. EXISTING tenancy: usable only "
+            "if the user confirms it has no paid resources and no "
+            "outstanding billing exposure (no Pay-As-You-Go upgrade). "
+            "CloudForge never creates accounts or instances and never "
+            "upgrades an account.",
+        resource_limits="Always Free entitlement, HOME REGION ONLY: "
+            "A1.Flex Arm 2 OCPU / 12 GB (first 1,500 OCPU-hours + "
+            "9,000 GB-hours/month); 2x E2.1.Micro AMD (1/8 OCPU, "
+            "1 GB RAM); 200 GB block-volume pool (boot+block combined) "
+            "+ 5 backups; 20 GB object storage. Resources outside the "
+            "home region -- or beyond these limits -- are BILLED.",
+        eligibility_verified_at="2026-12-28"),
     "gcp": FreeTierInfo(
         name="gcp", category=TRIAL_CREDIT, cpu_arch="x86_64",
         summary="$300 free-trial credit (90 days) EXCLUDES GPUs: trial "
@@ -200,7 +238,12 @@ def assert_free_only(provider_name: str, *, hourly_usd: float | None = None,
                 "Paid storage is refused under --free-only.")
     return {"provider": name, "category": rec.category,
             "label": rec.label, "simulated": rec.simulated,
-            "storage_gb": float(storage_gb or 0.0)}
+            "storage_gb": float(storage_gb or 0.0),
+            "payment_method_required": rec.payment_method_required,
+            "verification_authorization": rec.verification_authorization,
+            "signup_restrictions": rec.signup_restrictions,
+            "resource_limits": rec.resource_limits,
+            "eligibility_verified_at": rec.eligibility_verified_at}
 
 
 def recommend_models_for_limited_machine(*, ram_gb: float, vram_gb: float = 0.0,

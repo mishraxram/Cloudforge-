@@ -61,6 +61,34 @@ showed ids not display names; Codex warning wording; Qwen3-Coder 24 GB
 fit claim corrected with KV math; provider budget guard now respects
 `--hours-per-day`; `--context`/`--local-port` exposed on `init`.
 
+## Oracle eligibility correction — payment-method signup disclosure (2026-12-28)
+
+Correction to the free-only milestone's Oracle handling. The resource
+category is unchanged (FREE WITH LIMITS), but new-account signup is no
+longer presented as an eligible free-only path: Oracle requires
+payment-method verification at signup (a temporary authorization may
+occur). Under the zero-payment-method policy CloudForge must not
+recommend creating a new Oracle account. `free_tier.FreeTierInfo`
+gained explicit metadata — `payment_method_required`,
+`verification_authorization`, `signup_restrictions`,
+`resource_limits`, `eligibility_verified_at` — populated for OCI and
+surfaced in `providers` output, the `init --free-only` step record,
+and `assert_free_only` evidence. Guidance (`auth_instructions`,
+`_provision_guidance`) no longer suggests account creation; existing
+Always Free tenancies remain usable only after the user confirms no
+paid resources and no outstanding billing exposure. CloudForge still
+never creates accounts/instances and never upgrades one. Tests:
+`test_oci_discloses_payment_method_signup_requirements`,
+`test_free_only_evidence_carries_signup_disclosure`,
+`test_oci_guidance_never_recommends_new_account`,
+`test_setup_flow_oci_step_discloses_signup_payment`,
+`test_cli_providers_disclose_oracle_payment_requirement`.
+`docs/FREE_TIER.md` gained an end-to-end deployment checklist for an
+existing free Linux VM (fingerprint verification → engine bootstrap →
+remote model download → inference test → secure tunnel → OpenCode);
+labelled as assembled from the verified command surface, **not** live-
+run against real Oracle hardware. Suite: **296 passed**.
+
 ## Free-only cloud discovery + SSH trust workflow (2026-12-28)
 
 Free-tier model (`free_tier.py`, docs/FREE_TIER.md): every provider and

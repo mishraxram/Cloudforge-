@@ -280,3 +280,84 @@ def test_cli_ssh_status_unknown(tmp_path):
                   extra_env={"CLOUDAI_CONFIG_DIR": str(tmp_path / "cfg")})
     assert out.returncode == 0, out.stderr
     assert "unknown" in out.stdout
+
+
+# ------------------------------------------------- Oracle eligibility correction
+# Zero-payment-method policy: Oracle stays FREE WITH LIMITS for EXISTING
+# tenancies, but new signups demand payment-method verification (with a
+# possible temporary authorization), so CloudForge must disclose that
+# everywhere it recommends providers and must NOT recommend creating a
+# new Oracle account.
+
+def test_oci_discloses_payment_method_signup_requirements():
+    rec = free_tier_for("oci")
+    assert rec.category == FREE_WITH_LIMITS  # category unchanged
+    assert rec.payment_method_required is True
+    va = rec.verification_authorization.lower()
+    assert "temporary" in va and "authorization" in va
+    sr = rec.signup_restrictions.lower()
+    assert "payment-method" in sr
+    assert "not recommended" in sr
+    assert "zero-payment-method" in sr
+    # Existing tenancy: usable only with explicit confirmation.
+    assert "existing" in sr
+    assert "no paid resources" in sr
+    assert "no outstanding billing exposure" in sr
+    assert "never" in sr and "upgrades" in sr
+    rl = rec.resource_limits.lower()
+    assert "home region only" in rl
+    assert "200 gb" in rl and "12 gb" in rl
+    assert rec.eligibility_verified_at == "2026-12-28"
+
+
+def test_free_only_evidence_carries_signup_disclosure():
+    ev = assert_free_only("oci", hourly_usd=0.0)
+    assert ev["payment_method_required"] is True
+    assert "temporary" in ev["verification_authorization"].lower()
+    assert "not recommended" in ev["signup_restrictions"].lower()
+    assert ev["eligibility_verified_at"] == "2026-12-28"
+    # Non-payment providers do not fabricate a disclosure.
+    ev_mock = assert_free_only("mock")
+    assert ev_mock["payment_method_required"] is False
+
+
+def test_oci_guidance_never_recommends_new_account(tmp_path):
+    p = get_provider("oci", tmp_path)
+    text = (p.auth_instructions()
+            + p._provision_guidance(None)).lower()
+    assert "create a free account yourself" not in text
+    assert "payment-method" in text
+    assert "temporary authorization" in text
+    assert "not recommended" in text
+    assert "zero-payment-method" in text
+    assert "no paid resources" in text
+    assert "never" in text  # never creates / never upgrades
+
+
+def test_setup_flow_oci_step_discloses_signup_payment(tmp_path):
+    req = SetupRequest(provider_name="oci", engine_name="ollama",
+                       model_id="qwen2.5-coder-7b-q4_k_m",
+                       free_only=True, dry_run=True, configure_agents=False,
+                       config_dir=tmp_path / "cfg",
+                       output_dir=tmp_path / "out")
+    result = run_setup(req)
+    step = next(s for s in result.steps if s["step"] == "free_only")
+    assert step["status"] == "ok"
+    detail = step["detail"].lower()
+    assert "payment-method" in detail
+    assert "temporary authorization" in detail
+    assert "not recommended" in detail
+    assert "no paid resources" in detail
+
+
+def test_cli_providers_disclose_oracle_payment_requirement(tmp_path):
+    env = {"CLOUDAI_CONFIG_DIR": str(tmp_path / "cfg")}
+    out = run_cli("providers", "--free-only", extra_env=env)
+    assert out.returncode == 0, out.stderr
+    low = out.stdout.lower()
+    assert "payment-method" in low
+    assert "not recommended" in low
+    assert "zero-payment-method" in low
+    assert "temporary authorization" in low
+    out2 = run_cli("providers", extra_env=env)
+    assert "payment-method" in out2.stdout.lower()

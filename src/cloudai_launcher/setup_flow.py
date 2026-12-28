@@ -232,9 +232,19 @@ def run_setup(req: SetupRequest) -> SetupResult:
     if req.free_only:
         evidence = provider.guard_free_only(
             storage_gb=float(req.persistent_storage_gb or 0.0))
-        result.record("free_only", "ok",
-                      f"{provider.info.display_name} is {evidence['label']}"
-                      + (" (simulated)" if evidence["simulated"] else ""))
+        detail = (f"{provider.info.display_name} is {evidence['label']}"
+                  + (" (simulated)" if evidence["simulated"] else ""))
+        if evidence.get("payment_method_required"):
+            # Eligibility correction: a free category does NOT make new
+            # signups recommendable when signup demands a payment
+            # method. Disclose in the recorded step, every time.
+            detail += ("; SIGNUP DISCLOSURE: payment-method verification "
+                       "required (temporary authorization may occur) -- "
+                       "new accounts NOT recommended under the "
+                       "zero-payment-method policy; use only an existing "
+                       "tenancy after confirming no paid resources or "
+                       "outstanding billing exposure")
+        result.record("free_only", "ok", detail)
 
     # STEP 4 -- offers, compatibility, cost (explicit confirmation required)
     model = get_model(req.model_id) or resolve_custom(req.model_id)

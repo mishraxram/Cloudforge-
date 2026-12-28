@@ -14,7 +14,7 @@ implemented against the documented REST API, needs *your* key/budget to run ·
 | RunPod | ✅ `RUNPOD_API_KEY` Bearer (scoped keys) | ✅ live `GET /v2/catalog/gpus` | ✅ live `POST /v2/pods` | ⚠️ live-API (v2 pods shape; errors surfaced) | No permanent free GPU; credits may exist — check account |
 | Vast.ai | ✅ `VAST_API_KEY` + console SSH pubkey | ✅ live `POST /bundles/` search | ✅ live `PUT /asks/{id}/` | ✅ live-API (`/instances/`) | Prepaid marketplace; storage bills while stopped |
 | Google Cloud | Guided: `gcloud auth login` | ❌ account-specific (quota=0 initially) | Guided (console/CLI + bootstrap script) | Manual (console/CLI) | **Trial cannot add GPUs**; free tier = e2-micro, no GPU |
-| Oracle OCI | Guided: `oci session authenticate` | ❌ home-region/Arm limits | Guided | Manual | Always Free: 2 Arm OCPU + 12 GB, **no GPU**; GPU = trial/paid only |
+| Oracle OCI | Guided: `oci session authenticate` | ❌ home-region/Arm limits | Guided | Manual | Always Free: 2 Arm OCPU + 12 GB, **no GPU**; GPU = trial/paid only. ⚠️ **New signup requires payment-method verification (temporary authorization may occur) — not recommended under zero-payment-method policy; existing tenancy only after confirming no paid resources/billing exposure** (docs/FREE_TIER.md) |
 | AWS | Guided: `aws configure` / SSO | ❌ quota-gated (starts 0) | Guided | Manual | Free plan = select services; GPU needs quota increase |
 
 ## Inference engines (on the remote Linux machine)
