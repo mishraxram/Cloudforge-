@@ -24,6 +24,7 @@ from .cost import estimate as cost_estimate
 from .credentials import default_config_dir, get_secret
 from .engines.adapters import get_engine, recommend_engine
 from .errors import CompatibilityError
+from .health import probe_anthropic_messages, probe_responses
 from .health import test_endpoint as _http_probe
 from .models_registry import get_model, resolve_custom
 from .providers import get_provider
@@ -397,6 +398,46 @@ def run_setup(req: SetupRequest) -> SetupResult:
                             api_key=req.probe_api_key or None,
                             timeout=req.probe_timeout)
         if probe["ok"]:
+            # Phase 4: per-agent protocol gating BEFORE declaring ready.
+            # Chat-Completions `ok` does not imply Codex (Responses) or
+            # Claude Code (Anthropic Messages) will work; probe the exact
+            # protocol each requested agent speaks. A gated-out agent is
+            # skipped with an explicit reason; the deployment itself stays
+            # ready for the agents it CAN serve.
+            gated_out: list[str] = []
+            if req.configure_agents and req.agents and not req.dry_run:
+                for agent_name in req.agents:
+                    try:
+                        protocol = get_agent(
+                            agent_name, project_dir=Path.cwd()).protocol
+                    except ValueError:
+                        continue
+                    if protocol == "responses":
+                        pres = probe_responses(probe_target, agent_model_id,
+                                               api_key=req.probe_api_key or None,
+                                               timeout=req.probe_timeout)
+                        if not pres.get("ok"):
+                            gated_out.append(
+                                f"{agent_name}: endpoint does not serve "
+                                f"POST /v1/responses ({pres.get('detail', 'probe failed')}); "
+                                "use a Responses-capable engine (vLLM recent / "
+                                "llama.cpp / SGLang) or test-endpoint --responses-probe")
+                    elif protocol == "anthropic":
+                        pres = probe_anthropic_messages(
+                            probe_target, agent_model_id,
+                            api_key=req.probe_api_key or None,
+                            timeout=req.probe_timeout)
+                        if not pres.get("ok"):
+                            gated_out.append(
+                                f"{agent_name}: endpoint does not serve "
+                                f"POST /v1/messages ({pres.get('detail', 'probe failed')}); "
+                                "use an Anthropic-compatible engine/proxy or "
+                                "test-endpoint --anthropic-probe")
+            for reason in gated_out:
+                result.record("agent-protocol", "skipped", reason)
+                name_only = reason.split(":", 1)[0]
+                if name_only in req.agents:
+                    req.agents = [a for a in req.agents if a != name_only]
             result.set_state("ready", f"live probe passed at {probe_target}")
             result.record("endpoint", "ok",
                           f"agent base URL {endpoint} verified by live probe "

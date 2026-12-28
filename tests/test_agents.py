@@ -22,10 +22,14 @@ def test_opencode_merges_preserves_and_never_writes_secret(tmp_path):
     assert res.changed and res.backup_path
     data = json.loads(path.read_text())
     assert data["theme"] == "dark"
-    assert "other" in data["provider"]
-    block = data["provider"]["astra-cloud"]
-    assert block["options"]["baseURL"] == BASE
-    assert block["options"]["apiKey"] == "{env:ASTRA_CLOUD_API_KEY}"
+    # Phase 4: V1 input migrated to V2 shape; foreign provider preserved.
+    assert "provider" not in data
+    assert data["providers"]["other"]["package"] == "@opencode/ai/providers/openai-compatible"
+    block = data["providers"]["astra-cloud"]
+    assert block["package"] == "@opencode/ai/providers/openai-compatible"
+    assert block["settings"]["baseURL"] == BASE
+    assert block["env"] == ["ASTRA_CLOUD_API_KEY"]
+    assert "options" not in block and "npm" not in block  # no V1 keys in our block
     assert "your-local-proxy" not in path.read_text()  # no literal secret
     assert data["model"] == "other/some-model"  # preserved without force
     res2 = agent.configure(base_url=BASE, model_id=MODEL, force_model=True)

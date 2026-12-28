@@ -8,6 +8,22 @@ All notable changes are documented here. Format follows
 
 ### Added
 
+- Phase 3 branded `cloudforge` CLI (Typer, optional `cloudforge` extra):
+  same handlers/guards/exit codes as `cloudai` (argparse, unchanged);
+  core stays stdlib-only, missing-extra path exits 2 with install hint.
+- Phase 4 existing-agent launch: `cloudai run <agent> -- …` /
+  `cloudforge run <agent> -- …` launch the user's EXISTING agent binary
+  only against a `ready` deployment + fresh probe, forward argv after
+  `--` unchanged (list argv, never a shell), propagate exit codes
+  (signal → 128+N) and forward SIGINT/SIGTERM, always terminate a
+  session SSH tunnel. OpenCode adapter now writes the current V2
+  `providers` schema (`package`/`settings`/`env`), migrates simple
+  legacy V1 entries reversibly (timestamped backup; restore to roll
+  back), and leaves non-migratable entries untouched in the legacy
+  block. setup_flow protocol-gates Codex (Responses) and Claude Code
+  (Anthropic Messages) before configuring them — gated-out agents are
+  skipped with an explicit reason; `failed` is never `ready`.
+
 - Phase 1 truthful deployment (see `docs/IMPLEMENTATION_PLAN.md`):
   explicit deployment state machine (`planned → … → ready/failed`)
   persisted in config/dashboard; `ready` requires a real endpoint probe

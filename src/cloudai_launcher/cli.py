@@ -305,6 +305,44 @@ def cmd_status(args) -> int:
     return 0
 
 
+def cmd_run(args) -> int:
+    """Launch an existing agent against the saved ready deployment.
+
+    CloudForge only verifies readiness (fresh probe), optionally manages
+    the SSH tunnel, and forwards the user's argv after `--` unchanged to
+    the agent binary. Exit codes/signals propagate. Refuses unless the
+    saved deployment state is `ready` and the endpoint probes OK.
+    """
+    from .launcher import launch_agent
+    tunnel = None
+    if args.tunnel_host:
+        tunnel = dict(
+            host=args.tunnel_host, user=args.ssh_user, port=args.ssh_port,
+            remote_port=args.remote_port, local_port=args.local_port,
+            identity=args.identity,
+        )
+    return launch_agent(
+        args.agent,
+        list(args.agent_args or []),
+        config_dir=Path(args.config_dir) if args.config_dir else None,
+        env_overrides=_parse_env_overrides(args.env),
+        tunnel=tunnel,
+        skip_probe=args.skip_probe,
+    )
+
+
+def _parse_env_overrides(items) -> dict:
+    out = {}
+    for item in items or []:
+        if "=" not in item:
+            print(f"warning: ignoring --env {item!r} (expected KEY=VALUE)",
+                  file=sys.stderr)
+            continue
+        key, value = item.split("=", 1)
+        out[key] = value
+    return out
+
+
 def cmd_lifecycle(args) -> int:
     config_dir = Path(args.config_dir) if args.config_dir else None
     cfg = load_config(config_dir)
@@ -514,6 +552,26 @@ def build_parser() -> argparse.ArgumentParser:
     add_common(sp)
     sp.set_defaults(func=cmd_status)
 
+    sp = sub.add_parser(
+        "run",
+        help="launch an existing agent (argv after -- forwarded unchanged) "
+             "against the saved ready deployment")
+    sp.add_argument("agent", choices=AGENT_NAMES)
+    sp.add_argument("agent_args", nargs="*", help="args forwarded to the agent")
+    sp.add_argument("--env", action="append", default=[],
+                    help="KEY=VALUE override for the agent environment (repeatable)")
+    sp.add_argument("--skip-probe", action="store_true",
+                    help="skip the fresh endpoint probe (deployment must still be ready)")
+    sp.add_argument("--tunnel-host", default=None,
+                    help="open an SSH tunnel to this host for the session")
+    sp.add_argument("--ssh-user", default="ubuntu")
+    sp.add_argument("--ssh-port", type=int, default=22)
+    sp.add_argument("--remote-port", type=int, default=11434)
+    sp.add_argument("--local-port", type=int, default=11434)
+    sp.add_argument("--identity", default=None)
+    add_common(sp)
+    sp.set_defaults(func=cmd_run)
+
     for name, help_text in (("start", "start the recorded instance"),
                             ("stop", "stop the recorded instance"),
                             ("delete", "delete the recorded instance (requires --yes)")):
@@ -528,7 +586,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
+    # `run <agent> -- <agent-args...>`: argparse cannot forward a bare `--`
+    # tail through a nargs="*" positional, so split it off before parsing
+    # and append it verbatim to agent_args afterwards.
+    argv = list(sys.argv[1:]) if argv is None else list(argv)
+    forwarded: list[str] = []
+    if len(argv) >= 2 and argv[0] == "run" and "--" in argv:
+        cut = argv.index("--")
+        forwarded = argv[cut + 1:]
+        argv = argv[:cut]
     args = parser.parse_args(argv)
+    if getattr(args, "command", None) == "run":
+        args.agent_args = list(args.agent_args or []) + forwarded
     if not getattr(args, "command", None):
         parser.print_help()
         return 2

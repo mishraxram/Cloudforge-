@@ -296,13 +296,21 @@ the `checking_endpoint` gate. No new probe code.
   package and config paths unchanged. Core stays stdlib-only (ADR-001):
   Typer+Rich are the optional `cloudforge` extra; without it the command
   prints the install hint and exits 2. Rich-formatted help via Typer.
-- **Phase 4 — existing-agent adapters + launch**: version-aware OpenCode
-  adapter (V1 read/normalize, V2 write, reversible migration), Codex label
-  audit fix, protocol gating per agent (Responses API for Codex, Anthropic
-  Messages for Claude Code, OpenAI-compatible for Aider/Continue), guided
-  Cline/Roo only, `cloudforge run -- <agent argv...>` forwarding unchanged
-  argv with exit-code/signal propagation and tunnel cleanup. Agents are
-  configured/launched **only** against `ready` deployments.
+- **Phase 4 — existing-agent adapters + launch**: ✅ **IMPLEMENTED
+  2026-12-28**. OpenCode adapter writes the current V2 `providers`
+  schema (verified 2026-12-28 against opencode.ai/docs/providers),
+  migrates simple legacy V1 entries reversibly (timestamped backup +
+  warning), leaves non-migratable entries untouched in the legacy block.
+  Codex label audit: `display_name="Muse"`, protocol
+  `responses` — no cross-agent contamination found. `run <agent> -- …`
+  (both `cloudai` and `cloudforge`) launches the user's EXISTING agent
+  only against a `ready` deployment + fresh probe, forwards argv after
+  `--` unchanged (list argv, never a shell string), propagates exit
+  codes (signal → 128+N) and forwards SIGINT/SIGTERM, always terminates
+  a session tunnel. setup_flow protocol-gates Codex (Responses) and
+  Claude Code (Anthropic Messages) before configuring them; gated-out
+  agents are skipped with an explicit reason while the deployment stays
+  `ready` for the agents it can serve.
 - **Phase 5 — real-world validation**: only with explicit authorization and
   a finite spend cap; labelled live, never in default CI.
 

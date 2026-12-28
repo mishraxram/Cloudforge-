@@ -269,6 +269,37 @@ def build_app():
             remote_port=remote_port, local_port=local_port,
             identity=identity, print_only=print_only))
 
+    @app.command(context_settings={"allow_extra_args": True,
+                                   "ignore_unknown_options": True})
+    def run(
+        ctx: typer.Context,
+        agent: _AgentName = typer.Argument(..., help="Coding agent to launch."),
+        env: list[str] = typer.Option(
+            None, "--env", help="KEY=VALUE override for the agent environment (repeatable)."),
+        skip_probe: bool = typer.Option(False, "--skip-probe"),
+        tunnel_host: str = typer.Option(None, "--tunnel-host"),
+        ssh_user: str = typer.Option("ubuntu", "--ssh-user"),
+        ssh_port: int = typer.Option(22, "--ssh-port"),
+        remote_port: int = typer.Option(11434, "--remote-port"),
+        local_port: int = typer.Option(11434, "--local-port"),
+        identity: str = typer.Option(None),
+        config_dir: str = typer.Option(None, "--config-dir"),
+    ):
+        """Launch an existing agent against the saved ready deployment.
+
+        Everything after `--` is forwarded to the agent unchanged, e.g.
+        `cloudforge run opencode -- --model astra-cloud/qwen`. Requires a
+        `ready` deployment (probed); exit codes/signals propagate.
+        """
+        _run(_cli.cmd_run, SimpleNamespace(
+            agent=agent.value,
+            agent_args=list(ctx.args or []),
+            env=list(env or []),
+            skip_probe=skip_probe,
+            tunnel_host=tunnel_host, ssh_user=ssh_user, ssh_port=ssh_port,
+            remote_port=remote_port, local_port=local_port, identity=identity,
+            config_dir=config_dir))
+
     # -- lifecycle --------------------------------------------------------
     def _lifecycle(cmd_name: str, yes: bool = False,
                    config_dir: str = None):
