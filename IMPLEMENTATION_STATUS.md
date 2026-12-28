@@ -2,7 +2,7 @@
 
 **Project:** CloudForge / CloudAI Launcher (implements
 `docs/spec/CLOUD_AI_INFRA_GPT6_ASTRA_MASTER_PROMPT.md`)
-**Last updated:** 2026-12-28 (Asia/Kolkata) · **Version:** 0.2.0
+**Last updated:** 2026-12-28 (Asia/Kolkata) · **Version:** 0.3.0
 **Environment used:** Python 3.11, Linux x86_64 sandbox. No cloud credentials,
 no GPU, no paid budget were provided — per spec, development proceeded in
 research + local/mocked mode. **No real cloud resource was created, no real
@@ -34,10 +34,13 @@ research evidence below remains valid; refreshed Dec-2026 facts are in
 
 | Check | Result |
 |---|---|
-| `python3 -m pytest tests -q` | **38 passed** (units: models/KV-math, budget guards, mock lifecycle persistence, agent merge/backup/secret hygiene, remote-script localhost invariants, tunnel argv validation; E2E: mock provider → mock engine → authenticated proxy → probes → agent config; CLI smoke tests incl. new `agents configure` regression test) |
+| `python3 -m pytest tests -q` | **49 passed** (units: models/KV-math, budget guards, mock lifecycle persistence, agent merge/backup/secret hygiene, remote-script localhost invariants, tunnel argv validation; E2E: mock provider → mock engine → authenticated proxy → probes → agent config; CLI smoke tests incl. new `agents configure` regression test) |
 | `cloudai serve-mock` + `test-endpoint --tool-probe --responses-probe --anthropic-probe` | all 6 probes **ok** against the mock server (re-run 2026-12-28 for 0.2.0) |
 | `cloudai init --provider mock --engine mock --model qwen3-coder-30b-a3b-q4_k_m --gpu 4090 --agent opencode --budget-cap 200 --yes-paid --local-port 11435` | provisioned mock instance; **context auto-reduced 32768→16384 with loud `[context-reduced]` step** (0.2.0 fix), endpoint honoured `--local-port 11435`, wrote dashboard + remote script, merged OpenCode config (env-ref key only) |
 | `cloudai agents configure opencode --base-url …/v1 --model …` (fresh HOME) | crashed with AttributeError/TypeError before 0.2.0 (3 latent bugs); now merges `~/.config/opencode/opencode.json` with timestamped backup, env-ref key only ✅ |
+| Wizard (Rich) scripted full run on mock provider, forced-terminal capture | all 9 step screens render (banner/progress/tables/cards/spinner); completes with dashboard + remote script + OpenCode config; context-reduction surfaced ✅ |
+| Wizard error path (budget cap $1) | styled error screen with "What to try next", **no traceback** ✅ (0.3.0 fix; previously uncaught exception) |
+| Wizard (Plain) scripted full run + piped-stdin smoke | plain fallback completes the same flow; auto-selected when stdout is not a TTY ✅ |
 | `cloudai models check qwen3-coder-30b-a3b-q4_k_m --vram 24` | ✅ fits at 16K ctx (22.5 GB), ❌ correctly refuses at 32K ctx (24.1 GB incl. KV cache) |
 | `bash -n examples/remote-setup.ollama.sh` | syntax OK |
 | Budget guard demo | init with an undersized cap was refused with the estimated $/30d shown (guard works before any create call) |
@@ -67,8 +70,13 @@ fit claim corrected with KV math; provider budget guard now respects
 - ✅ Wizard steps 1–9 (`cloudai wizard`): welcome/doctor → provider →
   official auth → machine+cost+explicit paid confirmation → remote env →
   model (fit-checked) → secured server → agents (backups) → dashboard.
-  `b` goes back. *Interactive TTY rendering was exercised via unit-level
-  flow tests + CLI smoke tests, not a human TTY session — 🟡 polish pass.*
+  `b` goes back. **0.3.0: each step is a themed Rich screen** (banner card,
+  step progress bar, provider/machine/model/agent tables, cost + review
+  cards, spinners, styled error screen) via the new `ui.py` layer with an
+  auto plain fallback (piped/`--plain`/`CLOUDAI_PLAIN=1`); rationale in
+  ADR-004. *Verified by full scripted wizard runs through both backends on
+  the mock provider (forced-terminal capture + plain), not a human TTY
+  session — 🟡 final human polish pass remains.*
 - ✅ Step 6 model picker: catalog list, `--tag` filters, HF search
   (`models search`), custom id, pre-download fit/disk check. Model files
   download **only** inside the remote script.
@@ -96,7 +104,7 @@ agent adapters, credentials, health, cost/lifecycle, config, doctor.
 
 ### §8 Build the actual project — ✅ MVP, stages:
 1. ✅ Research → `RESEARCH.md`; architecture choices → ADRs 001–003.
-2. ✅ Mock provider + mock engine + full offline E2E (38 tests).
+2. ✅ Mock provider + mock engine + full offline E2E (49 tests incl. wizard UI).
 3. 🟡 RunPod (v2 REST) + Vast.ai (REST) adapters — implemented vs official
    docs; **not yet run against real accounts** (no keys/budget provided).
 4. 🟡 GCP/OCI/AWS guided adapters (auth detection + exact steps + quota
@@ -112,7 +120,7 @@ agent adapters, credentials, health, cost/lifecycle, config, doctor.
    SECURITY, ADRs, this status file.
 
 ### §9 Testing
-- ✅ 38 automated tests (above), all offline. Mocked vs real clearly labelled.
+- ✅ 49 automated tests (above), all offline. Mocked vs real clearly labelled.
 - 🔲 Real-OS matrix (Windows/macOS execution): installers are thin and
   logic is OS-agnostic stdlib, but only Linux execution is verified here.
 - 🚧 Real cloud E2E (provision → remote install → model pull → inference →
@@ -162,7 +170,7 @@ files on your laptop.
 1. 🚧 Real-account E2E for RunPod + Vast (above) — the only unverified link.
 2. 🔲 Hyperscaler provisioning via Terraform templates (post-quota) + OCI/GCP/AWS lifecycle via their CLIs.
 3. 🔲 Idle auto-shutdown + cost alerts; tunnel supervision (systemd/launchd units).
-4. 🔲 Windows/macOS execution pass; wizard TTY polish (rich TUI optional extra).
+4. 🔲 Windows/macOS execution pass; wizard arrow-key/mouse selection if ever needed (Rich numbered tables shipped in 0.3.0; Textual deferred per ADR-004).
 5. 🔲 LiteLLM translator bundle for Chat-only endpoints → Codex/Claude Code.
 6. 🔲 Live HF metadata (params/files/gating) in `models check` for custom ids.
 7. 🔲 LocalAI engine adapter; GPU-family→engine auto-recommendation refinement.

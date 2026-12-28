@@ -6,6 +6,37 @@ All notable changes are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-28
+
+Interactive wizard UI overhaul (ADR-004): every setup step is now a themed
+terminal screen instead of plain prompts.
+
+### Added
+
+- `ui.py` terminal-UI layer with two backends behind one interface:
+  **RichUI** (banner card, per-step progress bar, styled tables for
+  providers/machines/models/agents, cost + review cards, spinners around
+  provider/provisioning calls, styled error screen) and **PlainUI**
+  (dependency-free numbered prompts). Auto-selection: Rich when installed
+  (`.[tui]` extra) and stdout is a TTY; plain when piped, `TERM=dumb`,
+  `CLOUDAI_PLAIN=1`, or `cloudai wizard --plain` (new flag).
+- `tui` optional extra (`rich>=13.7`); core remains stdlib-only.
+- 11 new tests (`tests/test_ui.py` + CLI flag): backend logic, Rich
+  rendering via forced-terminal capture, and full scripted wizard runs on
+  the mock provider through **both** backends — 49 tests total.
+
+### Fixed (found by exercising the wizard end-to-end)
+
+- Mock-provider wizard crashed at the final step on the paid guard; the
+  wizard now treats the simulator as pre-confirmed (CLI `init` stays
+  strict) and, more importantly, setup failures render a styled error
+  screen with next steps instead of a raw traceback.
+- Step 4 now warns immediately when the machine estimate exceeds the
+  budget cap (previously only failed at the final run).
+- Non-numeric budget/hours answers crashed the wizard; numeric prompts
+  now retry with a warning (`ask_float`).
+- Step 6's VRAM default now reflects the machine picked at step 4.
+
 ### Changed
 
 - Package attribution cleaned up: `pyproject.toml` author is now the sole

@@ -1,8 +1,11 @@
 """Interactive setup wizard (spec section 3, steps 1-9).
 
-Deliberately dependency-free (stdlib input()) so the one-command bootstrap
-works on a bare Windows/macOS/Linux install. Type `b` at any prompt to go
-back a step; Ctrl-C exits safely (nothing is provisioned mid-prompt).
+Every step renders as its own themed screen through the UI layer in
+``ui.py``: Rich panels/tables/spinners on a real terminal, plain numbered
+prompts when piped or Rich is absent (see ADR-004). The flow itself —
+defaults, `b` goes back, explicit paid confirmation, config backups — is
+identical in both presentations. Ctrl-C exits safely; nothing is
+provisioned mid-prompt.
 """
 from __future__ import annotations
 
@@ -14,198 +17,264 @@ from .doctor import run_doctor
 from .models_registry import get_model, list_models, resolve_custom
 from .providers import all_providers, get_provider
 from .setup_flow import SetupRequest, run_setup
+from .ui import BACK, TerminalUI, create_ui
 
-BANNER = """
-██████╗██╗      ██████╗ ██╗   ██╗██████╗     █-center
-CloudAI Launcher -- open-weight AI in the cloud, coding agents on your laptop.
-Models run on remote cloud machines. Nothing multi-GB downloads to this computer.
-"""
-
-
-def _ask(prompt: str, default: str = "") -> str:
-    suffix = f" [{default}]" if default else ""
-    try:
-        value = input(f"{prompt}{suffix}: ").strip()
-    except (EOFError, KeyboardInterrupt) as exc:
-        raise KeyboardInterrupt("wizard cancelled by user") from exc
-    return value or default
+ENGINE_CHOICES = [
+    ("ollama", "Recommended — simplest headless install, auto GPU placement"),
+    ("vllm", "Maximum throughput / concurrent serving (PagedAttention)"),
+    ("llama.cpp", "Lightweight llama-server; also runs CPU-only"),
+    ("sglang", "Prefix caching shines for agentic loops"),
+    ("lmstudio", "Experimental headless mode (llmster daemon)"),
+]
 
 
-def _choose(prompt: str, options: list[str], default_index: int = 0) -> str:
-    for i, opt in enumerate(options, 1):
-        print(f"  {i}. {opt}")
-    raw = _ask(prompt, str(default_index + 1))
-    if raw.lower() == "b":
-        return "__back__"
-    try:
-        idx = int(raw) - 1
-        if 0 <= idx < len(options):
-            return options[idx]
-    except ValueError:
-        pass
-    print("  (using default)")
-    return options[default_index]
-
-
-def run_wizard(config_dir: Path | None = None, output_dir: Path | None = None) -> dict:
-    print(BANNER.replace("█-center", ""))
+def run_wizard(config_dir: Path | None = None, output_dir: Path | None = None,
+               ui: TerminalUI | None = None, plain: bool = False) -> dict:
+    ui = ui or create_ui(plain=plain)
+    ui.banner()
     state: dict = {"step": 1, "provider_name": "mock", "engine_name": "",
                    "model_id": "qwen2.5-coder-7b-q4_k_m", "agents": [],
                    "budget_cap_usd": 50.0, "hours_per_day": 8.0,
-                   "confirm_paid": False, "ssh_host": "", "gpu_pick": ""}
+                   "confirm_paid": False, "ssh_host": "", "gpu_pick": "",
+                   "gpu_vram_gb": 24.0}
     try:
         while state["step"] <= 9:
             step = state["step"]
+
             if step == 1:
-                print("STEP 1/9 -- Welcome + compatibility check")
-                report = run_doctor(config_dir)
-                for c in report["checks"]:
-                    print(f"  [{'ok' if c['ok'] else '!!'}] {c['name']}: {c['detail']}")
-                print("\nOptions: full wizard (this), or non-interactive:")
-                print("  cloudai init --provider runpod --model <id> --agent opencode --yes-paid")
-                print("  cloudai init --provider mock ...   # offline demo, no cloud")
+                ui.step_header(1, "Welcome + compatibility check",
+                               "We check this machine first — nothing is installed or downloaded yet.")
+                with ui.spinner("Running local readiness checks…"):
+                    report = run_doctor(config_dir)
+                rows = [[c["name"], "✓ ok" if c["ok"] else "⚠ !!", c["detail"]]
+                        for c in report["checks"]]
+                ui.kv("System check", [(r[0], f"{r[1]} — {r[2]}") for r in rows])
+                ui.code_block("Prefer non-interactive?",
+                              "cloudai init --provider runpod --model <id> --agent opencode --yes-paid\n"
+                              "cloudai init --provider mock ...   # offline demo, no cloud")
                 state["step"] = 2
+
             elif step == 2:
-                print("\nSTEP 2/9 -- Choose a cloud provider")
+                ui.step_header(2, "Choose a cloud provider",
+                               "Pick where your GPU machine will live. Prices are fetched live — never guessed.")
                 providers = all_providers(config_dir)
-                options = [
-                    f"{p.info.display_name}\n     free: {p.info.free_summary}"
-                    f"\n     gpu: {p.info.gpu_summary}\n     automation: {p.info.automation}"
-                    for p in providers
-                ]
-                choice = _choose("Provider number", options, default_index=1)
-                if choice == "__back__":
+                rows = [[str(i), p.info.display_name, p.info.free_summary,
+                         p.info.gpu_summary, p.info.automation]
+                        for i, p in enumerate(providers, 1)]
+                idx = ui.choose_table("Cloud providers",
+                                      ["#", "Provider", "Free tier", "GPU", "Automation"],
+                                      rows, "Provider number (b = back)", default_index=1)
+                if idx == BACK:
                     state["step"] = 1
                     continue
-                state["provider_name"] = providers[options.index(choice)].name
+                state["provider_name"] = providers[idx].name
                 state["step"] = 3
+
             elif step == 3:
-                print("\nSTEP 3/9 -- Authentication (official method only)")
+                ui.step_header(3, "Authentication (official method only)",
+                               "We never ask for passwords — keys stay in your environment.")
                 provider = get_provider(state["provider_name"], config_dir)
-                ok, detail = provider.is_authenticated()
-                print(f"  status: {detail}")
+                with ui.spinner(f"Checking {provider.info.display_name} authentication…"):
+                    ok, detail = provider.is_authenticated()
+                ui.kv("Authentication", [(provider.info.display_name, detail),
+                                         ("status", "✓ authenticated" if ok else "⚠ action needed")])
                 if not ok:
-                    print(provider.auth_instructions())
-                    if _ask("Press Enter after authenticating (or type 'skip')", "") == "skip":
-                        print("  Continuing in guided/dry-run mode; provisioning stays gated.")
+                    ui.code_block("How to authenticate", provider.auth_instructions())
+                    if ui.ask("Press Enter after authenticating (or type 'skip')", "") == "skip":
+                        ui.info("Continuing in guided/dry-run mode; provisioning stays gated.")
                 state["step"] = 4
+
             elif step == 4:
-                print("\nSTEP 4/9 -- Cloud machine + cost (nothing created yet)")
+                ui.step_header(4, "Cloud machine + cost",
+                               "Nothing is created yet — you'll see the price before any confirmation.")
                 provider = get_provider(state["provider_name"], config_dir)
+                offers, chosen = [], None
                 try:
-                    offers = provider.list_offers()
+                    with ui.spinner("Fetching live offers and prices…"):
+                        offers = provider.list_offers()
                 except Exception as exc:
-                    offers = []
-                    print(f"  (offers unavailable: {exc})")
+                    ui.warn(f"offers unavailable: {exc}")
                 if offers:
-                    labels = [f"{o.spec.gpu_name} - {o.spec.gpu_vram_gb:.0f}GB VRAM, "
-                              f"{o.spec.ram_gb:.0f}GB RAM, ${o.spec.hourly_usd:.2f}/hr"
-                              for o in offers]
-                    choice = _choose("Machine number", labels, default_index=0)
-                    if choice == "__back__":
+                    rows = [[str(i), o.spec.gpu_name, f"{o.spec.gpu_vram_gb:.0f} GB",
+                             f"{o.spec.ram_gb:.0f} GB", f"${o.spec.hourly_usd:.2f}/hr"]
+                            for i, o in enumerate(offers, 1)]
+                    idx = ui.choose_table("Available machines",
+                                          ["#", "Machine", "VRAM", "RAM", "Price"],
+                                          rows, "Machine number (b = back)", default_index=0)
+                    if idx == BACK:
                         state["step"] = 3
                         continue
-                    chosen = offers[labels.index(choice)]
+                    chosen = offers[idx]
                     state["gpu_pick"] = chosen.spec.gpu_name
+                    state["gpu_vram_gb"] = chosen.spec.gpu_vram_gb
                     est = cost_estimate(chosen.spec.hourly_usd,
                                         hours_per_day=float(state["hours_per_day"]))
-                    print(f"  estimate: ${est['per_day_usd']:.2f}/day, "
-                          f"${est['per_30_days_usd']:.2f}/30 days ({est['assumptions']})")
-                state["budget_cap_usd"] = float(_ask("Monthly budget cap USD (0 = no cap)", str(state["budget_cap_usd"])))
-                state["hours_per_day"] = float(_ask("Expected hours/day running", str(state["hours_per_day"])))
-                if state["provider_name"] != "mock" and offers and chosen.spec.hourly_usd > 0:
-                    ans = _ask("Allow creating PAID resources at this price? (yes/no)", "no")
-                    state["confirm_paid"] = ans.lower() == "yes"
+                    ui.kv("Cost estimate", [
+                        ("machine", chosen.spec.gpu_name),
+                        ("running", f"${chosen.spec.hourly_usd:.2f}/hour"),
+                        ("per day", f"${est['per_day_usd']:.2f} ({state['hours_per_day']:g} h/day)"),
+                        ("per 30 days", f"${est['per_30_days_usd']:.2f}"),
+                        ("basis", est["assumptions"]),
+                    ])
+                state["budget_cap_usd"] = ui.ask_float(
+                    "Monthly budget cap USD (0 = no cap)", float(state["budget_cap_usd"]))
+                state["hours_per_day"] = ui.ask_float(
+                    "Expected hours/day running", float(state["hours_per_day"]))
+                if chosen is not None and state["budget_cap_usd"] > 0:
+                    est = cost_estimate(chosen.spec.hourly_usd,
+                                        hours_per_day=float(state["hours_per_day"]))
+                    if est["per_30_days_usd"] > state["budget_cap_usd"]:
+                        ui.warn(f"this machine costs ~${est['per_30_days_usd']:.2f}/30 days at "
+                                f"{state['hours_per_day']:g} h/day — above your "
+                                f"${state['budget_cap_usd']:.0f} cap. Raise the cap, use fewer "
+                                f"hours/day, or pick a cheaper machine (b).")
+                if state["provider_name"] != "mock" and chosen is not None \
+                        and chosen.spec.hourly_usd > 0:
+                    state["confirm_paid"] = ui.confirm(
+                        f"Allow creating PAID resources at ${chosen.spec.hourly_usd:.2f}/hr?")
                     if not state["confirm_paid"]:
-                        print("  Paid provisioning stays OFF (dry-run/guided path).")
+                        ui.info("Paid provisioning stays OFF (dry-run/guided path).")
                 state["step"] = 5
+
             elif step == 5:
-                print("\nSTEP 5/9 -- Remote environment")
-                print("  A setup script will be generated for the REMOTE machine:")
-                print("  installs the engine, downloads the model THERE, binds")
-                print("  localhost only, and health-checks itself. It is NOT run")
-                print("  automatically unless you provide an SSH host + confirm.")
-                engines = ["ollama (recommended)", "vllm", "llama.cpp", "sglang", "lmstudio (experimental)"]
-                choice = _choose("Engine number (blank = recommended for model)", engines, default_index=0)
-                if choice == "__back__":
+                ui.step_header(5, "Remote environment",
+                               "Installed on the CLOUD machine — never downloaded to this laptop.")
+                ui.kv("Remote setup script", [
+                    ("writes", "remote-setup.sh (generated at review time)"),
+                    ("does", "installs engine · downloads model THERE · binds localhost · health-checks"),
+                    ("runs automatically?", "only if you give an SSH host below + confirm at the end"),
+                ])
+                rows = [[str(i), name, desc] for i, (name, desc) in enumerate(ENGINE_CHOICES, 1)]
+                idx = ui.choose_table("Inference engine",
+                                      ["#", "Engine", "Best for"],
+                                      rows, "Engine number (b = back)", default_index=0)
+                if idx == BACK:
                     state["step"] = 4
                     continue
-                state["engine_name"] = choice.split(" ")[0]
-                state["ssh_host"] = _ask("SSH host of an existing VM (blank = skip remote execution)", "")
+                state["engine_name"] = ENGINE_CHOICES[idx][0]
+                state["ssh_host"] = ui.ask(
+                    "SSH host of an existing VM (blank = skip remote execution)", "")
                 state["step"] = 6
+
             elif step == 6:
-                print("\nSTEP 6/9 -- Model (downloads to cloud storage only)")
+                ui.step_header(6, "Model (cloud storage only)",
+                               "Sizes include the KV cache at a realistic session length — the card maximum is not free.")
                 models = list_models("coding")
-                options = [
-                    f"{m.name} [{m.license}] ~{m.weights_gb():.1f}GB {m.default_quant}, "
-                    f"ctx {m.context_tokens/1024:.0f}K"
-                    for m in models
-                ] + ["Custom Hugging Face model ID..."]
-                choice = _choose("Model number", options, default_index=0)
-                if choice == "__back__":
+                rows = [[str(i), m.name, m.license, f"~{m.weights_gb():.1f} GB",
+                         f"{m.context_tokens / 1024:.0f}K"]
+                        for i, m in enumerate(models, 1)]
+                rows.append([str(len(models) + 1), "Custom Hugging Face model ID…", "", "", ""])
+                idx = ui.choose_table("Coding models",
+                                      ["#", "Model", "License", "Q4 size", "Context"],
+                                      rows, "Model number (b = back)", default_index=0)
+                if idx == BACK:
                     state["step"] = 5
                     continue
-                if choice.startswith("Custom"):
-                    state["model_id"] = _ask("Hugging Face model ID (owner/name)", "")
+                if idx == len(models):
+                    state["model_id"] = ui.ask("Hugging Face model ID (owner/name)", "")
                 else:
-                    state["model_id"] = models[options.index(choice)].model_id
+                    state["model_id"] = models[idx].model_id
                 model = get_model(state["model_id"]) or resolve_custom(state["model_id"])
-                vram = float(_ask("Selected machine VRAM GB (0 = CPU/RAM)", "24"))
-                machine = MachineSpec(gpu_vram_gb=vram, ram_gb=32.0, disk_gb=100.0)
-                print(compat_check(model, machine).summary())
+                vram = ui.ask_float("Selected machine VRAM GB (0 = CPU/RAM)",
+                                    float(state.get("gpu_vram_gb") or 24.0))
+                machine = MachineSpec(gpu_name=state.get("gpu_pick", ""), gpu_vram_gb=vram,
+                                      ram_gb=32.0, disk_gb=100.0)
+                result = compat_check(model, machine)
+                if result.ok:
+                    ui.ok(result.summary().splitlines()[0])
+                else:
+                    ui.error(result.summary().splitlines()[0])
+                ui.code_block("Compatibility detail", result.summary())
                 state["step"] = 7
+
             elif step == 7:
-                print("\nSTEP 7/9 -- Model server")
-                print("  The engine will serve an OpenAI-compatible API on the")
-                print("  remote machine's localhost. Your laptop reaches it via")
-                print("  SSH tunnel and/or the authenticated local proxy:")
-                print("    cloudai tunnel --host <ssh-host>")
-                print("    cloudai proxy --upstream http://127.0.0.1:<local-port>/v1")
+                ui.step_header(7, "Model server",
+                               "The engine serves an OpenAI-compatible API on the remote machine's localhost only.")
+                ui.code_block("Connect from this laptop",
+                              "cloudai tunnel --host <ssh-host>        # SSH tunnel (recommended)\n"
+                              "cloudai proxy --upstream http://127.0.0.1:<engine-port>/v1\n"
+                              "cloudai test-endpoint --base-url http://127.0.0.1:<port>/v1 --model <id>")
+                ui.info("Your coding agents talk to the local end of the tunnel — the raw engine port is never exposed to the internet.")
                 state["step"] = 8
+
             elif step == 8:
-                print("\nSTEP 8/9 -- Coding agents (existing configs are backed up)")
+                ui.step_header(8, "Coding agents",
+                               "Existing agent configs are backed up before anything is merged. Secrets stay in env vars.")
                 from .agents import AGENT_NAMES, all_agents
                 agents = all_agents()
-                for a in agents:
-                    print(f"  {a.name:12s} protocol={a.protocol:10s} binary={a.detect() or 'not found'} - {a.display_name}")
-                raw = _ask("Comma-separated agents to configure (blank = none)", "opencode")
-                state["agents"] = [x.strip() for x in raw.split(",") if x.strip()] if raw else []
+                rows = [[a.name, a.protocol, "✓" if a.detect() else "—", a.display_name]
+                        for a in agents]
+                ui.kv("Local coding agents",
+                      [(f"{r[0]} ({r[1]})", f"installed: {r[2]} · {r[3]}") for r in rows])
+                raw = ui.ask("Comma-separated agents to configure (blank = none)", "opencode")
+                picked = [x.strip().lower() for x in raw.split(",") if x.strip()] if raw else []
+                state["agents"] = []
+                for name in picked:
+                    if name in AGENT_NAMES:
+                        state["agents"].append(name)
+                    else:
+                        ui.warn(f"unknown agent {name!r} skipped (known: {', '.join(AGENT_NAMES)})")
                 state["step"] = 9
+
             elif step == 9:
-                print("\nSTEP 9/9 -- Review + run")
-                print(f"  provider={state['provider_name']} engine={state['engine_name'] or '(recommended)'}"
-                      f" model={state['model_id']} agents={state['agents']}"
-                      f" budget=${state['budget_cap_usd']:.0f} paid_confirmed={state['confirm_paid']}")
-                if _ask("Run setup now? (yes/no)", "yes").lower() != "yes":
-                    print("  Cancelled before any changes.")
+                ui.step_header(9, "Review + run", "Last check before anything happens.")
+                ui.kv("Your setup", [
+                    ("provider", state["provider_name"]),
+                    ("engine", state["engine_name"] or "(recommended for model)"),
+                    ("model", state["model_id"]),
+                    ("machine", state.get("gpu_pick") or "(cheapest fitting)"),
+                    ("agents", ", ".join(state["agents"]) or "(none)"),
+                    ("budget cap", f"${state['budget_cap_usd']:.0f}" if state["budget_cap_usd"] else "no cap"),
+                    ("paid resources", "confirmed (mock simulation)" if state["provider_name"] == "mock"
+                     else "confirmed" if state["confirm_paid"] else "not confirmed (safe)"),
+                    ("remote execute", state["ssh_host"] or "no (script generated only)"),
+                ])
+                if not ui.confirm("Run setup now?", default=True):
+                    ui.info("Cancelled before any changes.")
                     return {"cancelled": True}
                 req = SetupRequest(
                     provider_name=state["provider_name"], engine_name=state["engine_name"],
                     model_id=state["model_id"], agents=state["agents"],
                     budget_cap_usd=state["budget_cap_usd"],
                     hours_per_day=float(state["hours_per_day"]),
-                    confirm_paid=bool(state["confirm_paid"]),
+                    # The mock provider only simulates charges (no real money
+                    # can move), so the wizard treats it as pre-confirmed;
+                    # the CLI `init` path still requires an explicit flag.
+                    confirm_paid=bool(state["confirm_paid"]) or state["provider_name"] == "mock",
                     mock=state["provider_name"] == "mock",
                     ssh_host=state["ssh_host"],
                     execute_remote=bool(state["ssh_host"]),
                     gpu_name_contains=state.get("gpu_pick", ""),
                     config_dir=config_dir, output_dir=output_dir,
                 )
-                result = run_setup(req)
-                for s in result.steps:
-                    print(f"  [{s['status']}] {s['step']}: {s['detail']}")
-                print(f"\nDashboard endpoint: {result.endpoint}")
-                print(f"Remote setup script: {result.bootstrap_path}")
+                try:
+                    with ui.spinner("Running setup — provisioning, scripts, agent configs…"):
+                        result = run_setup(req)
+                except Exception as exc:  # styled error screen, never a traceback
+                    ui.error(f"Setup stopped: {exc}")
+                    ui.code_block("What to try next",
+                                  "cloudai doctor          # check local + provider readiness\n"
+                                  "cloudai providers       # compare providers / free tiers\n"
+                                  "Fix the issue, then re-run: cloudai wizard")
+                    return {"cancelled": True, "error": str(exc)}
+                ui.kv("Setup steps", [(f"[{s['status']}] {s['step']}", s["detail"])
+                                     for s in result.steps])
+                ui.ok(f"Setup complete. Agent endpoint: {result.endpoint}")
+                ui.code_block("Next steps",
+                              f"cloudai tunnel --host <ssh-host>   # if remote\n"
+                              f"cloudai test-endpoint --base-url {result.endpoint} --model {result.config.model_id if result.config else state['model_id']}\n"
+                              f"cloudai status")
+                ui.info(f"Remote setup script: {result.bootstrap_path}")
                 for a in result.agent_results:
-                    print(f"\n--- {a['agent']} ---")
+                    ui.info(f"--- agent: {a['agent']} ---")
                     for line in a["instructions"]:
-                        print(f"  {line}")
+                        ui.info(line)
                     if a["env_snippet"]:
-                        print(a["env_snippet"])
+                        ui.code_block(f"{a['agent']} env", a["env_snippet"])
                     for w in a["warnings"]:
-                        print(f"  warning: {w}")
+                        ui.warn(w)
                 return {"cancelled": False, "result": result}
     except KeyboardInterrupt:
-        print("\nWizard cancelled. No further changes made.")
+        ui.warn("Wizard cancelled. No further changes made.")
         return {"cancelled": True}
     return {"cancelled": False}
