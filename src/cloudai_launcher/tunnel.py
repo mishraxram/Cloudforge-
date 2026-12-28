@@ -14,10 +14,25 @@ import subprocess
 _HOST_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
+_STRICT_MODES = ("ask", "yes", "accept-new")
+
+
 def build_tunnel_command(host: str, ssh_user: str = "ubuntu", ssh_port: int = 22,
                          remote_port: int = 11434, local_port: int = 11434,
-                         identity_file: str | None = None) -> list[str]:
-    """Argv list (never a shell string) for `ssh -N -L ...`."""
+                         identity_file: str | None = None,
+                         known_hosts_file: str | None = None,
+                         strict_host_key_checking: str = "ask") -> list[str]:
+    """Argv list (never a shell string) for `ssh -N -L ...`.
+
+    `strict_host_key_checking` accepts only ask/yes/accept-new -- `no` is
+    rejected outright (host-key verification can never be disabled).
+    `known_hosts_file` pins an explicit known_hosts path (used by the
+    hermetic SSH transport tests; also handy for managed deployments).
+    """
+    if strict_host_key_checking not in _STRICT_MODES:
+        raise ValueError(
+            f"Refusing StrictHostKeyChecking={strict_host_key_checking!r}: "
+            "host-key verification must stay enabled (ask/yes/accept-new)")
     if not _HOST_RE.match(host or ""):
         raise ValueError(f"Unsafe SSH host value: {host!r}")
     if not _HOST_RE.match(ssh_user or ""):
@@ -32,10 +47,12 @@ def build_tunnel_command(host: str, ssh_user: str = "ubuntu", ssh_port: int = 22
             # default) prompts on first connect and verifies thereafter;
             # `yes` requires the key to already be in known_hosts. There
             # is deliberately no `no` option in this codebase.
-            "-o", "StrictHostKeyChecking=ask",
+            "-o", f"StrictHostKeyChecking={strict_host_key_checking}",
             "-o", "ConnectTimeout=15",
             "-o", "ServerAliveInterval=30",
             "-o", "ServerAliveCountMax=3"]
+    if known_hosts_file:
+        argv += ["-o", f"UserKnownHostsFile={known_hosts_file}"]
     if ssh_port != 22:
         argv += ["-p", str(ssh_port)]
     if identity_file:

@@ -83,24 +83,43 @@ def _fake_size_gb(key: str) -> float:
 
 
 # ===================================================================== SSH
+_STRICT_MODES = ("ask", "yes", "accept-new")
+
+
 class SSHExecutor:
     """Real remote execution over SSH. Host-key checking stays on."""
 
     def __init__(self, host: str, user: str = "ubuntu", port: int = 22,
                  identity_file: str | None = None,
-                 connect_timeout: int = 15, timeout: float = 1800.0):
+                 connect_timeout: int = 15, timeout: float = 1800.0,
+                 known_hosts_file: str | None = None,
+                 strict_host_key_checking: str = "ask",
+                 batch_mode: bool = False):
         _validate_target(host, user)
+        if strict_host_key_checking not in _STRICT_MODES:
+            raise ValueError(
+                f"Refusing StrictHostKeyChecking={strict_host_key_checking!r}: "
+                "host-key verification must stay enabled (ask/yes/accept-new)")
         self.host, self.user, self.port = host, user, int(port)
         self.identity_file = identity_file
         self.connect_timeout = int(connect_timeout)
         self.timeout = float(timeout)
+        self.known_hosts_file = known_hosts_file
+        self.strict_host_key_checking = strict_host_key_checking
+        self.batch_mode = bool(batch_mode)
 
     def build_argv(self, command: str) -> list[str]:
         argv = ["ssh", "-p", str(self.port),
-                "-o", "StrictHostKeyChecking=ask",
+                "-o", f"StrictHostKeyChecking={self.strict_host_key_checking}",
                 "-o", f"ConnectTimeout={self.connect_timeout}",
                 "-o", "ServerAliveInterval=30",
                 "-o", "ServerAliveCountMax=3"]
+        if self.known_hosts_file:
+            argv += ["-o", f"UserKnownHostsFile={self.known_hosts_file}"]
+        if self.batch_mode:
+            # Non-interactive: `ask` then FAILS CLOSED on unknown host keys
+            # instead of prompting -- the safe behaviour for automation.
+            argv += ["-o", "BatchMode=yes"]
         if self.identity_file:
             argv += ["-i", self.identity_file]
         argv.append(f"{self.user}@{self.host}")
