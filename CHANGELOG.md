@@ -7,6 +7,15 @@ All notable changes are documented here. Format follows
 ## [Unreleased]
 
 ### Added
+- Remote engine + model lifecycle (mock-first): `RemoteExecutor` (SSH with host-key checking always on + labelled `SimulatedRemote`), engine install/start/stop/restart/health/version/models/logs/diagnose, model resource gate → download to remote persistent storage → checksum verify → remove/reload/inspect. Verified-evidence reporting only.
+- `health.serving_report`: Chat Completions / Responses / Anthropic Messages results kept strictly separate with per-agent compatibility.
+- CLI: `engine …`, `remote-model …`, `mock-lifecycle` (13-stage mock E2E with `--fail-at` injection), `init --simulate-remote/--remote-dest` on both entry points.
+- Wizard step 5: persistent-storage GB + purpose selection flowing into setup config.
+
+### Changed
+- Subprocess text decoding pinned to UTF-8/`replace` (Windows locale safety); lifecycle services shared by wizard/CLI/setup_flow.
+
+### Added
 - Provider-neutral persistent-storage abstraction (mock-backed; real adapters honestly unsupported): volumes survive compute deletion, delete requires explicit confirm. `init --persistent-storage-gb/--storage-purpose`.
 - Command groups both CLIs: `instances list/show`, `storage list/create/delete`, `connect status/test`, `costs estimate/usage`, `config show` (redacted), `logs` (redacted).
 

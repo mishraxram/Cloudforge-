@@ -61,6 +61,45 @@ showed ids not display names; Codex warning wording; Qwen3-Coder 24 GB
 fit claim corrected with KV math; provider budget guard now respects
 `--hours-per-day`; `--context`/`--local-port` exposed on `init`.
 
+## Remote engine + model lifecycle (mock-first, 2026-12-28)
+
+Central workflow completed end-to-end **in simulation** (no real cloud
+touched, zero cost): mock provider → instance → persistent volume →
+simulated-remote engine install (version-verified) → resource gate →
+model download ON REMOTE → checksum verify → start → remote health →
+local serving probes (separated protocols) → tunnel simulation →
+existing-agent configure + fake-executable launch → compute stop →
+storage survival → recovery re-probe (`mock_workflow.py`, CLI
+`mock-lifecycle`, `--fail-at` exercises every failure stage).
+
+- `remote.py`: `RemoteExecutor` protocol; `SSHExecutor` (host-key
+  checking always on, shell-safe argv) + `SimulatedRemote` (stateful,
+  JSON-persisted, failure/corruption injection, interprets the exact
+  adapter vocabulary incl. composite restart commands).
+- `engines/lifecycle.py` + adapter lifecycle vocabulary (version /
+  stop / restart / list / remove / download / checksum / logs per
+  engine): results only from verified evidence.
+- `model_service.py`: remote disk/RAM/GPU observation + disk gate,
+  download with parsed progress to remote persistent storage, checksum
+  verification (reference comparison when supplied; digest-prefix
+  evidence for ollama listings; mismatch ⇒ not ok), remove/reload/inspect.
+- `health.serving_report`: chat/streaming/tool + Responses + Anthropic
+  kept separate; per-agent compatibility derived per-protocol only.
+- CLI: `engine …`, `remote-model …`, `mock-lifecycle`, `init
+  --simulate-remote` on both entry points; wizard step 5 gained the
+  persistent-storage selection flowing into setup config.
+- Cross-platform: atomic writes, UTF-8 subprocess decoding, argv-only
+  SSH/tunnel, pathlib state; CI matrix already spans
+  ubuntu/windows/macos × py3.10–3.13 (see `.github/workflows/ci.yml`).
+  This sandbox verifies Linux behaviour only — Windows/macOS results
+  are CI-verified once pushed, not locally claimed.
+
+Suite: **234 passed**. Real-VM SSH lifecycle verification remains gated
+by the zero-cost policy (mock/simulation evidence only). **Next
+milestone:** real-provider verification path readiness (RunPod/Vast
+storage + engine bootstrap over SSHExecutor against a user-supplied
+free/test VM), then native-agent Phase 5 design gate.
+
 ## Storage abstraction + command groups (brief Phase 2/3)
 
 Provider-neutral `StorageVolume` surface on `CloudProvider` (purposes:

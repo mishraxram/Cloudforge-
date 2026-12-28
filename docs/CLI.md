@@ -89,6 +89,33 @@ after a live engine load on the target — offline checks always say `no`),
 `agent_protocol_compatible` (`unknown` until probed), and
 `tool_calling_verified` (`no` until probed live).
 
+
+## Remote engine + model lifecycle (`engine`, `remote-model`, `mock-lifecycle`)
+
+Every verb targets a remote via `--ssh-host HOST` (real SSH, host-key
+checking always on) or `--simulate` (labelled local simulator; state in
+`<config-dir>/simulated-remote.json`). No target = exit 2, never a fake
+success. Simulated output is prefixed `[SIMULATED REMOTE -- mock results]`.
+
+- `engine install|start|stop|restart|health|version|models|logs|diagnose
+  --engine ollama|vllm|llama.cpp|sglang|lmstudio [--model ID]` —
+  install is only reported ok after the remote version probe verifies
+  the binary; health is a remote-side loopback curl.
+- `remote-model list|download|verify|inspect|remove|reload` —
+  download is disk-gated against the remote's reported free space and
+  lands on the remote (persistent storage via `--dest`); verify checks
+  engine-listing presence + remote sha256 (compared when
+  `--expected-sha` is supplied; `match` is otherwise recorded as
+  unknown, never faked).
+- `init --simulate-remote [--remote-dest DIR]` — runs the same stages
+  inside setup (steps `engine_install` → `engine_health`, `[SIMULATED]`
+  labelled); a failed stage stops the deployment (`failed`) and agents
+  are never configured.
+- `mock-lifecycle [--engine E --model ID --agent A --fail-at STAGE
+  --json]` — the full 13-stage mock E2E incl. fake-agent launch,
+  storage-survival check and recovery re-probe; exit 0 only when the
+  mock deployment reaches `ready`.
+
 ## Not yet implemented (honest list)
 
 Planned command groups from the product brief that do **not** exist yet —
