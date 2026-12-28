@@ -31,6 +31,12 @@ def test_cli_providers_and_models():
     assert out.returncode == 2
 
 
+def test_cli_wizard_has_plain_flag():
+    out = run_cli("wizard", "--help")
+    assert out.returncode == 0
+    assert "--plain" in out.stdout
+
+
 def test_cli_doctor_and_engines():
     out = run_cli("doctor")
     assert out.returncode == 0

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cloudai-launcher"
-version = "0.2.0"
+version = "0.3.0"
 description = "Launch open-weight AI models on cloud GPU machines and connect local coding agents to them. Models run in the cloud; agents run on your machine."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -20,7 +20,10 @@ Issues = "https://github.com/mishraxram/Cloudforge-/issues"
 [project.optional-dependencies]
 yaml = ["PyYAML>=6"]
 keyring = ["keyring>=24"]
-dev = ["pytest>=8", "PyYAML>=6"]
+# Rich terminal UI for the wizard (ADR-004). Core stays stdlib-only; the
+# wizard falls back to plain prompts when this extra is absent.
+tui = ["rich>=13.7"]
+dev = ["pytest>=8", "PyYAML>=6", "rich>=13.7"]
 
 [project.scripts]
 cloudai = "cloudai_launcher.cli:main"

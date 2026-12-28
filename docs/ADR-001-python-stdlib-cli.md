@@ -18,8 +18,9 @@ off to one Python bootstrap (`scripts/bootstrap.py`).
 ## Consequences
 + One logic path for all OSes; `pipx install .` / venv install is boring and
   reliable; tests run anywhere with `python3 -m pytest`.
-+ Interactive wizard uses stdlib `input()` — less pretty than a TUI library,
-  but works on bare installs. (Rich is used by nothing at runtime.)
++ Interactive wizard falls back to stdlib `input()` on bare installs.
+  (Update 2026-12-28: ADR-004 adds an optional Rich UI layer via the
+  `tui` extra; stdlib remains the required-runtime baseline.)
 − Python itself must be present (all three installers check + explain).
 − YAML editing without PyYAML falls back to snippet generation (honest
   degradation, covered in tests).

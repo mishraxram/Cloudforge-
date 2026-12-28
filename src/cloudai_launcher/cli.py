@@ -186,7 +186,8 @@ def cmd_wizard(args) -> int:
     from .wizard import run_wizard
 
     outcome = run_wizard(Path(args.config_dir) if args.config_dir else None,
-                         Path(args.output_dir) if args.output_dir else None)
+                         Path(args.output_dir) if args.output_dir else None,
+                         plain=getattr(args, "plain", False))
     return 0 if not outcome.get("cancelled") else 130
 
 
@@ -390,6 +391,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("wizard", help="interactive step-by-step setup (steps 1-9)")
     add_common(sp)
     sp.add_argument("--output-dir", default=None)
+    sp.add_argument("--plain", action="store_true",
+                    help="plain numbered prompts instead of the rich TUI "
+                         "(also auto-used when piped, or CLOUDAI_PLAIN=1)")
     sp.set_defaults(func=cmd_wizard)
 
     sp = sub.add_parser("init", help="non-interactive setup (mock by default-safe flags)")

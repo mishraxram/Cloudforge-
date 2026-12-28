@@ -8,8 +8,8 @@
 [![CI](https://github.com/mishraxram/Cloudforge-/actions/workflows/ci.yml/badge.svg)](https://github.com/mishraxram/Cloudforge-/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
-[![Tests](https://img.shields.io/badge/tests-38%20passing-brightgreen.svg)](#testing)
-[![Status](https://img.shields.io/badge/status-MVP%200.2.0-orange.svg)](#implementation-status)
+[![Tests](https://img.shields.io/badge/tests-49%20passing-brightgreen.svg)](#testing)
+[![Status](https://img.shields.io/badge/status-MVP%200.3.0-orange.svg)](#implementation-status)
 
 </div>
 
@@ -70,9 +70,32 @@ irm https://raw.githubusercontent.com/mishraxram/Cloudforge-/main/install.ps1 | 
 Prefer pip? The core is **Python ≥ 3.10, standard library only** — no heavy dependencies:
 
 ```bash
-pipx install .          # or: pip install .
+pipx install ".[tui]"   # recommended: adds the rich terminal UI (see ADR-004)
+pipx install .          # core only; wizard auto-falls-back to plain prompts
 cloudai wizard          # interactive 9-step setup
 ```
+
+### The wizard — a designed screen for every step 🎨
+
+`cloudai wizard` opens a themed terminal UI (Rich): a banner card, a
+per-step progress bar, tables for providers/machines/models/agents, a cost
+card *before* any confirmation, spinners while it talks to your cloud
+account, and a final dashboard. Example (step 2):
+
+```text
+STEP 2/9  Choose a cloud provider
+██████░░░░░░░░░░░░░░░░░░░░░  2/9
+
+┃ # ┃ Provider              ┃ Free tier             ┃ GPU                   ┃ Automation    ┃
+│ 2 │ RunPod (GPU pods,     │ No permanent free GPU │ RTX 4090, L4, A100,   │ full (API v2) │
+│ 3 │ Vast.ai (marketplace) │ Prepaid credits       │ RTX 3090/4090, A100   │ full (REST)   │
+❯ Provider number [2]: _
+```
+
+Type `b` at any prompt to go back, `Ctrl-C` to exit safely (nothing is
+provisioned mid-prompt). No Rich installed, output piped, or
+`cloudai wizard --plain` / `CLOUDAI_PLAIN=1` → the same flow in plain
+numbered prompts. Design rationale: [`docs/ADR-004-rich-wizard-ui.md`](docs/ADR-004-rich-wizard-ui.md).
 
 ### Try it right now — zero cloud, zero cost (mock demo)
 
@@ -105,7 +128,7 @@ Full walkthroughs: [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) ·
 
 ## What's supported
 
-| Area | Supported in 0.2.0 |
+| Area | Supported in 0.3.0 |
 |---|---|
 | **Providers** | RunPod (REST API v2, full lifecycle) · Vast.ai (REST, full lifecycle) · GCP / OCI / AWS (guided: auth detection + exact steps + generated bootstrap) · **mock** offline simulator |
 | **Engines** | Ollama (default) · vLLM · llama.cpp · SGLang · LM Studio `llmster` (experimental headless) · mock test double |
@@ -170,7 +193,7 @@ cloudai status|start|stop|delete
 
 ```bash
 pip install -e ".[dev]"
-python3 -m pytest tests -q     # 38 offline tests: units + mock E2E (no network, no cloud)
+python3 -m pytest tests -q     # 49 offline tests: units + mock E2E + wizard UI (both backends)
 ```
 
 Mocked tests are clearly labelled as such; nothing in the test suite touches a real cloud
@@ -196,7 +219,7 @@ vs. implemented-but-awaiting-your-account.
 | [`RESEARCH.md`](RESEARCH.md) | Dated Dec-2026 provider/engine/model/agent research with sources |
 | [`docs/spec/`](docs/spec/) | The original master specification this project implements |
 | [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md) | Verified vs pending, with evidence + blockers |
-| ADRs in [`docs/`](docs/ADR-*.md) | Why stdlib-only, mock-first, tunnel/proxy transport |
+| ADRs in [`docs/`](docs/ADR-*.md) | Why stdlib-only, mock-first, tunnel/proxy, Rich wizard UI |
 
 ## Contributing
 
