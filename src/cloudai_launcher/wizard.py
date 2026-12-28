@@ -36,7 +36,8 @@ def run_wizard(config_dir: Path | None = None, output_dir: Path | None = None,
                    "model_id": "qwen2.5-coder-7b-q4_k_m", "agents": [],
                    "budget_cap_usd": 50.0, "hours_per_day": 8.0,
                    "confirm_paid": False, "ssh_host": "", "gpu_pick": "",
-                   "gpu_vram_gb": 24.0}
+                   "gpu_vram_gb": 24.0, "persistent_storage_gb": 0.0,
+                   "storage_purpose": "model_weights"}
     try:
         while state["step"] <= 9:
             step = state["step"]
@@ -164,6 +165,22 @@ def run_wizard(config_dir: Path | None = None, output_dir: Path | None = None,
                     state["step"] = 4
                     continue
                 state["engine_name"] = ENGINE_CHOICES[idx][0]
+                # Persistent storage: models/checkpoints live on a volume
+                # that survives compute deletion (where the provider
+                # adapter supports it; recorded honestly otherwise).
+                from .providers.base import STORAGE_PURPOSES
+                state["persistent_storage_gb"] = ui.ask_float(
+                    "Persistent storage GB (0 = ephemeral disk only)",
+                    float(state.get("persistent_storage_gb") or 0.0))
+                if state["persistent_storage_gb"] and state["persistent_storage_gb"] > 0:
+                    purpose = ui.ask(
+                        "Storage purpose (model_weights|model_cache|workspace|checkpoints|logs)",
+                        "model_weights")
+                    if purpose in STORAGE_PURPOSES:
+                        state["storage_purpose"] = purpose
+                    else:
+                        ui.warn(f"unknown purpose {purpose!r}; using model_weights")
+                        state["storage_purpose"] = "model_weights"
                 state["ssh_host"] = ui.ask(
                     "SSH host of an existing VM (blank = skip remote execution)", "")
                 state["step"] = 6
@@ -205,7 +222,9 @@ def run_wizard(config_dir: Path | None = None, output_dir: Path | None = None,
                 ui.code_block("Connect from this laptop",
                               "cloudai tunnel --host <ssh-host>        # SSH tunnel (recommended)\n"
                               "cloudai proxy --upstream http://127.0.0.1:<engine-port>/v1\n"
-                              "cloudai test-endpoint --base-url http://127.0.0.1:<port>/v1 --model <id>")
+                              "cloudai test-endpoint --base-url http://127.0.0.1:<port>/v1 --model <id>\n"
+                              "cloudai engine health --ssh-host <host>   # remote engine lifecycle\n"
+                              "cloudai mock-lifecycle                    # full offline simulation")
                 ui.info("Your coding agents talk to the local end of the tunnel — the raw engine port is never exposed to the internet.")
                 state["step"] = 8
 
@@ -240,6 +259,9 @@ def run_wizard(config_dir: Path | None = None, output_dir: Path | None = None,
                     ("paid resources", "confirmed (mock simulation)" if state["provider_name"] == "mock"
                      else "confirmed" if state["confirm_paid"] else "not confirmed (safe)"),
                     ("remote execute", state["ssh_host"] or "no (script generated only)"),
+                    ("persistent storage",
+                     f"{state['persistent_storage_gb']:g} GB ({state['storage_purpose']})"
+                     if state.get("persistent_storage_gb") else "none (ephemeral only)"),
                 ])
                 if not ui.confirm("Run setup now?", default=True):
                     ui.info("Cancelled before any changes.")
@@ -256,6 +278,8 @@ def run_wizard(config_dir: Path | None = None, output_dir: Path | None = None,
                     mock=state["provider_name"] == "mock",
                     ssh_host=state["ssh_host"],
                     execute_remote=bool(state["ssh_host"]),
+                    persistent_storage_gb=float(state.get("persistent_storage_gb") or 0.0),
+                    storage_purpose=state.get("storage_purpose") or "model_weights",
                     gpu_name_contains=state.get("gpu_pick", ""),
                     config_dir=config_dir, output_dir=output_dir,
                 )

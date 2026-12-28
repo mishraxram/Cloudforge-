@@ -175,6 +175,10 @@ def build_app():
             0.0, "--persistent-storage-gb",
             help="Also create+attach a persistent volume (only where supported)."),
         storage_purpose: str = typer.Option("model_weights", "--storage-purpose"),
+        simulate_remote: bool = typer.Option(
+            False, "--simulate-remote",
+            help="Run engine/model lifecycle against the labelled simulator."),
+        remote_dest: str = typer.Option("", "--remote-dest"),
         no_agents: bool = typer.Option(False, "--no-agents"),
         force_agent_model: bool = typer.Option(False, "--force-agent-model"),
         ssh_host: str = typer.Option(""),
@@ -197,6 +201,7 @@ def build_app():
             new_instance=new_instance, no_agents=no_agents,
             persistent_storage_gb=persistent_storage_gb,
             storage_purpose=storage_purpose,
+            simulate_remote=simulate_remote, remote_dest=remote_dest,
             force_agent_model=force_agent_model, ssh_host=ssh_host,
             ssh_user=ssh_user, ssh_port=ssh_port,
             execute_remote=execute_remote, output_dir=output_dir,
@@ -520,6 +525,201 @@ def build_app():
     def logs(config_dir: str = typer.Option(None, "--config-dir")):
         """Show saved setup steps (redacted)."""
         _run(_cli.cmd_logs, SimpleNamespace(config_dir=config_dir))
+
+    # -- remote engine / model lifecycle --------------------------------
+    def _remote_ns(**kw):
+        base = dict(model=None, engine=None, ssh_host=None, ssh_user="ubuntu",
+                    ssh_port=22, identity_file=None, simulate=False,
+                    state_dir=None, config_dir=None)
+        base.update(kw)
+        return SimpleNamespace(**base)
+
+    engine_app = typer.Typer(help="Remote engine lifecycle (SSH or --simulate).")
+
+    @engine_app.command("install")
+    def engine_install(model: str = typer.Option(None), engine: str = typer.Option(None),
+                       ssh_host: str = typer.Option(None, "--ssh-host"),
+                       simulate: bool = typer.Option(False),
+                       config_dir: str = typer.Option(None, "--config-dir")):
+        """Install + version-verify an engine on the remote."""
+        _run(_cli.cmd_engine, _remote_ns(engine_cmd="install", model=model,
+             engine=engine, ssh_host=ssh_host, simulate=simulate,
+             config_dir=config_dir))
+
+    @engine_app.command("start")
+    def engine_start(model: str = typer.Option(None), engine: str = typer.Option(None),
+                     ssh_host: str = typer.Option(None, "--ssh-host"),
+                     simulate: bool = typer.Option(False),
+                     config_dir: str = typer.Option(None, "--config-dir")):
+        """Start (load + serve) an engine on the remote."""
+        _run(_cli.cmd_engine, _remote_ns(engine_cmd="start", model=model,
+             engine=engine, ssh_host=ssh_host, simulate=simulate,
+             config_dir=config_dir))
+
+    @engine_app.command("stop")
+    def engine_stop(engine: str = typer.Option(None),
+                    ssh_host: str = typer.Option(None, "--ssh-host"),
+                    simulate: bool = typer.Option(False),
+                    config_dir: str = typer.Option(None, "--config-dir")):
+        """Stop a remote engine."""
+        _run(_cli.cmd_engine, _remote_ns(engine_cmd="stop", engine=engine,
+             ssh_host=ssh_host, simulate=simulate, config_dir=config_dir))
+
+    @engine_app.command("restart")
+    def engine_restart(model: str = typer.Option(None), engine: str = typer.Option(None),
+                       ssh_host: str = typer.Option(None, "--ssh-host"),
+                       simulate: bool = typer.Option(False),
+                       config_dir: str = typer.Option(None, "--config-dir")):
+        """Restart a remote engine."""
+        _run(_cli.cmd_engine, _remote_ns(engine_cmd="restart", model=model,
+             engine=engine, ssh_host=ssh_host, simulate=simulate,
+             config_dir=config_dir))
+
+    @engine_app.command("health")
+    def engine_health(engine: str = typer.Option(None),
+                      ssh_host: str = typer.Option(None, "--ssh-host"),
+                      simulate: bool = typer.Option(False),
+                      config_dir: str = typer.Option(None, "--config-dir")):
+        """Remote-side health check of an engine."""
+        _run(_cli.cmd_engine, _remote_ns(engine_cmd="health", engine=engine,
+             ssh_host=ssh_host, simulate=simulate, config_dir=config_dir))
+
+    @engine_app.command("version")
+    def engine_version(engine: str = typer.Option(None),
+                       ssh_host: str = typer.Option(None, "--ssh-host"),
+                       simulate: bool = typer.Option(False),
+                       config_dir: str = typer.Option(None, "--config-dir")):
+        """Verified remote engine version probe."""
+        _run(_cli.cmd_engine, _remote_ns(engine_cmd="version", engine=engine,
+             ssh_host=ssh_host, simulate=simulate, config_dir=config_dir))
+
+    @engine_app.command("models")
+    def engine_models(engine: str = typer.Option(None),
+                      ssh_host: str = typer.Option(None, "--ssh-host"),
+                      simulate: bool = typer.Option(False),
+                      config_dir: str = typer.Option(None, "--config-dir")):
+        """List models installed on the remote for an engine."""
+        _run(_cli.cmd_engine, _remote_ns(engine_cmd="models", engine=engine,
+             ssh_host=ssh_host, simulate=simulate, config_dir=config_dir))
+
+    @engine_app.command("logs")
+    def engine_logs(lines: int = typer.Option(100), engine: str = typer.Option(None),
+                    ssh_host: str = typer.Option(None, "--ssh-host"),
+                    simulate: bool = typer.Option(False),
+                    config_dir: str = typer.Option(None, "--config-dir")):
+        """Tail remote engine logs."""
+        _run(_cli.cmd_engine, _remote_ns(engine_cmd="logs", engine=engine,
+             lines=lines, ssh_host=ssh_host, simulate=simulate,
+             config_dir=config_dir))
+
+    @engine_app.command("diagnose")
+    def engine_diagnose(engine: str = typer.Option(None),
+                        ssh_host: str = typer.Option(None, "--ssh-host"),
+                        simulate: bool = typer.Option(False),
+                        config_dir: str = typer.Option(None, "--config-dir")):
+        """Version + models + health + log tail in one verified bundle."""
+        _run(_cli.cmd_engine, _remote_ns(engine_cmd="diagnose", engine=engine,
+             ssh_host=ssh_host, simulate=simulate, config_dir=config_dir))
+
+    app.add_typer(engine_app, name="engine")
+
+    remote_model_app = typer.Typer(help="Remote model lifecycle on the target machine.")
+
+    @remote_model_app.command("list")
+    def remote_model_list(engine: str = typer.Option(None),
+                          model: str = typer.Option(None),
+                          dest: str = typer.Option(None),
+                          ssh_host: str = typer.Option(None, "--ssh-host"),
+                          simulate: bool = typer.Option(False),
+                          config_dir: str = typer.Option(None, "--config-dir")):
+        """List models installed on the remote."""
+        _run(_cli.cmd_remote_model,
+             _remote_ns(remote_model_cmd="list", engine=engine, model=model,
+                        dest=dest, ssh_host=ssh_host, simulate=simulate,
+                        config_dir=config_dir))
+
+    @remote_model_app.command("download")
+    def remote_model_download(model: str = typer.Option(None),
+                              engine: str = typer.Option(None),
+                              dest: str = typer.Option(None),
+                              ssh_host: str = typer.Option(None, "--ssh-host"),
+                              simulate: bool = typer.Option(False),
+                              config_dir: str = typer.Option(None, "--config-dir")):
+        """Download weights ON the remote (disk-gated)."""
+        _run(_cli.cmd_remote_model,
+             _remote_ns(remote_model_cmd="download", engine=engine, model=model,
+                        dest=dest, ssh_host=ssh_host, simulate=simulate,
+                        config_dir=config_dir))
+
+    @remote_model_app.command("verify")
+    def remote_model_verify(model: str = typer.Option(None),
+                            engine: str = typer.Option(None),
+                            dest: str = typer.Option(None),
+                            expected_sha: str = typer.Option(None, "--expected-sha"),
+                            ssh_host: str = typer.Option(None, "--ssh-host"),
+                            simulate: bool = typer.Option(False),
+                            config_dir: str = typer.Option(None, "--config-dir")):
+        """Verify a remote artifact (presence + checksum evidence)."""
+        _run(_cli.cmd_remote_model,
+             _remote_ns(remote_model_cmd="verify", engine=engine, model=model,
+                        dest=dest, expected_sha=expected_sha,
+                        ssh_host=ssh_host, simulate=simulate,
+                        config_dir=config_dir))
+
+    @remote_model_app.command("inspect")
+    def remote_model_inspect(model: str = typer.Option(None),
+                             engine: str = typer.Option(None),
+                             dest: str = typer.Option(None),
+                             expected_sha: str = typer.Option(None, "--expected-sha"),
+                             ssh_host: str = typer.Option(None, "--ssh-host"),
+                             simulate: bool = typer.Option(False),
+                             config_dir: str = typer.Option(None, "--config-dir")):
+        """Inspect an installed remote model."""
+        _run(_cli.cmd_remote_model,
+             _remote_ns(remote_model_cmd="inspect", engine=engine, model=model,
+                        dest=dest, expected_sha=expected_sha,
+                        ssh_host=ssh_host, simulate=simulate,
+                        config_dir=config_dir))
+
+    @remote_model_app.command("remove")
+    def remote_model_remove(model: str = typer.Option(None),
+                            engine: str = typer.Option(None),
+                            dest: str = typer.Option(None),
+                            ssh_host: str = typer.Option(None, "--ssh-host"),
+                            simulate: bool = typer.Option(False),
+                            config_dir: str = typer.Option(None, "--config-dir")):
+        """Remove a model from the remote machine."""
+        _run(_cli.cmd_remote_model,
+             _remote_ns(remote_model_cmd="remove", engine=engine, model=model,
+                        dest=dest, ssh_host=ssh_host, simulate=simulate,
+                        config_dir=config_dir))
+
+    @remote_model_app.command("reload")
+    def remote_model_reload(model: str = typer.Option(None),
+                            engine: str = typer.Option(None),
+                            ssh_host: str = typer.Option(None, "--ssh-host"),
+                            simulate: bool = typer.Option(False),
+                            config_dir: str = typer.Option(None, "--config-dir")):
+        """Reload a remote model (engine restart)."""
+        _run(_cli.cmd_remote_model,
+             _remote_ns(remote_model_cmd="reload", engine=engine, model=model,
+                        ssh_host=ssh_host, simulate=simulate,
+                        config_dir=config_dir))
+
+    app.add_typer(remote_model_app, name="remote-model")
+
+    @app.command("mock-lifecycle")
+    def mock_lifecycle(model: str = typer.Option(None),
+                       engine: str = typer.Option(None),
+                       agent: str = typer.Option("opencode"),
+                       fail_at: str = typer.Option(None, "--fail-at"),
+                       json_out: bool = typer.Option(False, "--json"),
+                       config_dir: str = typer.Option(None, "--config-dir")):
+        """Full 13-stage MOCK lifecycle E2E (no real cloud)."""
+        _run(_cli.cmd_mock_lifecycle,
+             SimpleNamespace(model=model, engine=engine, agent=agent,
+                             fail_at=fail_at, json=json_out,
+                             config_dir=config_dir))
 
     return app
 

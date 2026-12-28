@@ -30,6 +30,7 @@ from .models_registry import (get_model, inspect_huggingface, list_models,
 from .providers import PROVIDER_NAMES, get_provider
 from .providers.base import InstanceSpec
 from .proxy import serve_proxy
+from .remote import SSHExecutor, SimulatedRemote
 from .remote_bootstrap import generate_remote_setup
 from .setup_flow import SetupRequest, run_setup
 from .tunnel import build_tunnel_command
@@ -145,6 +146,235 @@ def cmd_engines(args) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- lifecycle
+def _executor_from_args(args, config_dir: Path):
+    """SSHExecutor when --ssh-host given; SimulatedRemote with --simulate.
+
+    Returns None when neither is set (callers must refuse honestly --
+    lifecycle verbs never pretend to act on an unspecified remote).
+    """
+    if getattr(args, "simulate", False):
+        state_dir = Path(args.state_dir) if getattr(args, "state_dir", None) \
+            else Path(config_dir)
+        return SimulatedRemote(state_path=state_dir / "simulated-remote.json")
+    if getattr(args, "ssh_host", None):
+        return SSHExecutor(args.ssh_host,
+                           user=getattr(args, "ssh_user", "ubuntu") or "ubuntu",
+                           port=getattr(args, "ssh_port", 22) or 22,
+                           identity_file=getattr(args, "identity_file", None))
+    return None
+
+
+def _remote_label(executor) -> str:
+    return ("[SIMULATED REMOTE -- mock results, no real machine touched]"
+            if isinstance(executor, SimulatedRemote) else "[SSH remote]")
+
+
+def _resolve_model(model_id: str | None):
+    if not model_id:
+        return None
+    return get_model(model_id) or resolve_custom(model_id)
+
+
+def _resolve_engine(args, model) -> str:
+    if getattr(args, "engine", None):
+        return args.engine
+    if getattr(args, "engine_name", None):
+        return args.engine_name
+    cfg = None
+    try:
+        cfg = load_config(Path(args.config_dir) if getattr(args, "config_dir", None) else None)
+    except Exception:
+        cfg = None
+    if cfg is not None and cfg.engine:
+        return cfg.engine
+    if model is not None:
+        from .engines.adapters import recommend_engine
+        return recommend_engine(model)
+    return "ollama"
+
+
+def cmd_engine(args) -> int:
+    from .engines.lifecycle import (diagnose_engine, engine_health,
+                                    engine_logs, engine_version,
+                                    install_engine, list_engine_models,
+                                    restart_engine, start_engine,
+                                    stop_engine)
+    config_dir = Path(args.config_dir) if getattr(args, "config_dir", None) \
+        else default_config_dir()
+    executor = _executor_from_args(args, config_dir)
+    if executor is None:
+        print("error: no remote target. Pass --ssh-host USER@HOST-style "
+              "options (--ssh-host HOST) for a real machine, or --simulate "
+              "to run against the labelled local simulator.", file=sys.stderr)
+        return 2
+    print(_remote_label(executor))
+    model = _resolve_model(getattr(args, "model", None))
+    engine_name = _resolve_engine(args, model)
+    try:
+        engine = get_engine(engine_name)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    verb = args.engine_cmd
+    need_model = verb in ("install", "start", "restart")
+    if need_model and model is None:
+        print(f"error: `engine {verb}` needs --model <id>", file=sys.stderr)
+        return 2
+    if verb == "install":
+        res = install_engine(engine, model, executor)
+        print(f"engine: {engine_name}  ok={res['ok']}  "
+              f"verified_version={res['verified_version']}")
+        print(f"  {res['detail']}")
+        return 0 if res["ok"] else 2
+    if verb == "version":
+        res = engine_version(engine, executor)
+        print(f"engine: {engine_name}  ok={res['ok']}  version={res['version']}")
+        if not res["ok"]:
+            print(f"  {res['detail']}")
+        return 0 if res["ok"] else 2
+    if verb == "start":
+        res = start_engine(engine, model, executor)
+        print(f"engine: {engine_name}  ok={res['ok']}  {res['detail']}")
+        return 0 if res["ok"] else 2
+    if verb == "stop":
+        res = stop_engine(engine, executor)
+        print(f"engine: {engine_name}  ok={res['ok']}  {res['detail']}")
+        return 0 if res["ok"] else 2
+    if verb == "restart":
+        res = restart_engine(engine, model, executor)
+        print(f"engine: {engine_name}  ok={res['ok']}  {res['detail']}")
+        return 0 if res["ok"] else 2
+    if verb == "health":
+        res = engine_health(engine, executor)
+        print(f"engine: {engine_name}  healthy={res['ok']}  {res['detail']}")
+        return 0 if res["ok"] else 2
+    if verb == "models":
+        res = list_engine_models(engine, executor)
+        print(f"engine: {engine_name}  ok={res['ok']}")
+        for name in res["models"]:
+            print(f"  {name}")
+        if not res["models"]:
+            print("  (none installed on the remote)")
+        return 0 if res["ok"] else 2
+    if verb == "logs":
+        res = engine_logs(engine, executor,
+                          lines=int(getattr(args, "lines", 100) or 100))
+        print(res["logs"] or "(no logs captured)")
+        return 0 if res["ok"] else 2
+    if verb == "diagnose":
+        res = diagnose_engine(engine, executor)
+        print(f"engine: {engine_name}{' [SIMULATED]' if res['simulated'] else ''}")
+        print(f"  installed_verified: {res['installed_verified']} "
+              f"(version: {res['version']['version']})")
+        print(f"  running_verified:   {res['running_verified']}")
+        print(f"  models: {res['models']['models']}")
+        print(f"  health: {res['health']['detail']}")
+        if res["logs_tail"]:
+            print("  log tail:")
+            for line in res["logs_tail"].splitlines()[-5:]:
+                print(f"    {line}")
+        return 0 if res["installed_verified"] else 2
+    return 2
+
+
+def cmd_remote_model(args) -> int:
+    from .model_service import (default_dest, download_model,
+                                inspect_remote_model, reload_model,
+                                remove_model, validate_resources, verify_model)
+    config_dir = Path(args.config_dir) if getattr(args, "config_dir", None) \
+        else default_config_dir()
+    executor = _executor_from_args(args, config_dir)
+    if executor is None:
+        print("error: no remote target. Pass --ssh-host HOST for a real "
+              "machine, or --simulate for the labelled simulator.",
+              file=sys.stderr)
+        return 2
+    print(_remote_label(executor))
+    verb = args.remote_model_cmd
+    dest = getattr(args, "dest", None) or None
+    if verb == "list":
+        model = _resolve_model(getattr(args, "model", None))
+        engine = get_engine(_resolve_engine(args, model))
+        from .engines.lifecycle import list_engine_models
+        parent = dest.rstrip("/").rsplit("/", 1)[0] if dest and "/" in dest else None
+        res = list_engine_models(engine, executor, base_dir=parent)
+        print(f"engine: {engine.name}  ok={res['ok']}")
+        for name in res["models"]:
+            print(f"  {name}")
+        if not res["models"]:
+            print("  (no models installed on the remote)")
+        return 0 if res["ok"] else 2
+
+    model = _resolve_model(getattr(args, "model", None))
+    if model is None:
+        print(f"error: `remote-model {verb}` needs --model <id>",
+              file=sys.stderr)
+        return 2
+    engine = get_engine(_resolve_engine(args, model))
+    if verb == "download":
+        gate = validate_resources(model, executor)
+        print(f"remote resources: disk_free={gate['resources']['disk_free_gb']} GB "
+              f"ram={gate['resources']['ram_gb']} GB "
+              f"gpu={gate['resources']['gpu_name']}")
+        print(f"  {gate['checks'][0]['detail']}")
+        if gate["ok"] is False:
+            print("error: refusing download -- not enough remote disk.",
+                  file=sys.stderr)
+            return 2
+        res = download_model(engine, model, executor, dest_dir=dest)
+        print(f"download: ok={res['ok']} key={res['model_key']} "
+              f"dest={res['dest'] or '(engine-managed)'} "
+              f"progress={res['progress_percent']}%")
+        print(f"  {res['detail']}")
+        return 0 if res["ok"] else 2
+    if verb == "verify":
+        res = verify_model(engine, model, executor, dest_dir=dest,
+                           expected_sha256=getattr(args, "expected_sha", None) or None)
+        print(f"present: {res['present']}  checksum: {res['checksum']}  "
+              f"match: {res['match']}  ok={res['ok']}")
+        print(f"  {res['detail']}")
+        return 0 if res["ok"] else 2
+    if verb == "inspect":
+        res = inspect_remote_model(engine, model, executor, dest_dir=dest,
+                                   expected_sha256=getattr(args, "expected_sha", None) or None)
+        print(f"model: {res['model']}  key={res['model_key']}  "
+              f"present={res['present']}  ok={res['ok']}")
+        print(f"  installed: {res['installed_models']}")
+        print(f"  checksum: {res['checksum']}  match={res['checksum_match']}")
+        print(f"  {res['detail']}")
+        return 0 if res["ok"] else 2
+    if verb == "remove":
+        res = remove_model(engine, executor, model=model, dest_dir=dest)
+        print(f"remove key={res['model_key']}: ok={res['ok']}  {res['detail']}")
+        return 0 if res["ok"] else 2
+    if verb == "reload":
+        res = reload_model(engine, model, executor)
+        print(f"reload key={res['model_key']}: ok={res['ok']}  {res['detail']}")
+        return 0 if res["ok"] else 2
+    return 2
+
+
+def cmd_mock_lifecycle(args) -> int:
+    from .mock_workflow import run_mock_lifecycle
+    config_dir = Path(args.config_dir) if getattr(args, "config_dir", None) \
+        else default_config_dir()
+    res = run_mock_lifecycle(
+        config_dir,
+        model_id=getattr(args, "model", None) or "qwen2.5-coder-7b-q4_k_m",
+        engine_name=getattr(args, "engine", None) or "ollama",
+        agent_name=getattr(args, "agent", None) or "opencode",
+        fail_at=getattr(args, "fail_at", None) or None)
+    print(res["label"])
+    for step in res["steps"]:
+        print(f"[{step['status']}] {step['stage']}: {step['detail']}")
+    print(f"state: {res['state']}"
+          + (f" (failed_stage={res['failed_stage']})" if res["failed_stage"] else ""))
+    if getattr(args, "json", False):
+        print("\n" + json.dumps(res, indent=2, default=str))
+    return 0 if res["state"] == "ready" else 2
+
+
 def cmd_agents(args) -> int:
     if args.agents_cmd == "list":
         for name in AGENT_NAMES:
@@ -217,7 +447,17 @@ def cmd_init(args) -> int:
               "proceed WITHOUT a finite budget cap. Marketplace prices can "
               "drift and storage/network may bill separately; you accept "
               "unbounded spend. Prefer a finite --budget-cap.", file=sys.stderr)
-    result = run_setup(_setup_request_from_args(args))
+    req = _setup_request_from_args(args)
+    if getattr(args, "simulate_remote", False):
+        # Labelled mock-first path: full engine/model lifecycle runs
+        # against the local simulator (state persisted in config dir).
+        sim_dir = req.config_dir or default_config_dir()
+        req.remote_executor = SimulatedRemote(
+            state_path=sim_dir / "simulated-remote.json")
+        req.remote_dest_dir = getattr(args, "remote_dest", "") or ""
+        print("[SIMULATED REMOTE] engine/model lifecycle will run against "
+              "the local simulator -- results are MOCK results.")
+    result = run_setup(req)
     print(_fmt_steps(result))
     print(f"\nendpoint (agents): {result.endpoint}")
     print(f"remote setup script: {result.bootstrap_path}")
@@ -731,6 +971,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--storage-purpose", default="model_weights",
                     choices=("model_weights", "model_cache", "workspace",
                              "checkpoints", "logs"))
+    sp.add_argument("--simulate-remote", action="store_true",
+                    help="run the engine/model lifecycle against the "
+                         "labelled local simulator (mock-first; no real "
+                         "remote machine is touched)")
+    sp.add_argument("--remote-dest", default="",
+                    help="remote directory for model weights (e.g. a "
+                         "persistent-volume mount); default = engine store")
     sp.add_argument("--no-agents", action="store_true", help="skip coding-agent configuration")
     sp.add_argument("--force-agent-model", action="store_true")
     sp.add_argument("--ssh-host", default="", help="existing VM host for remote execution")
@@ -845,6 +1092,70 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("logs", help="saved setup steps (redacted)")
     add_common(sp)
     sp.set_defaults(func=cmd_logs)
+
+    def _add_remote_opts(leaf, with_model=True):
+        if with_model:
+            leaf.add_argument("--model", default=None)
+        leaf.add_argument("--engine", default=None)
+        leaf.add_argument("--ssh-host", default=None)
+        leaf.add_argument("--ssh-user", default="ubuntu")
+        leaf.add_argument("--ssh-port", type=int, default=22)
+        leaf.add_argument("--identity-file", default=None)
+        leaf.add_argument("--simulate", action="store_true",
+                          help="run against the labelled local simulator "
+                               "(mock results; no real machine touched)")
+        leaf.add_argument("--state-dir", default=None,
+                          help="simulator state directory (default: config dir)")
+        add_common(leaf)
+
+    sp = sub.add_parser("engine", help="remote engine lifecycle (install/start/health/...)")
+    esub = sp.add_subparsers(dest="engine_cmd", required=True)
+    for _verb in ("install", "start", "restart"):
+        _x = esub.add_parser(_verb); _add_remote_opts(_x)
+    for _verb in ("stop", "health", "version", "models", "diagnose"):
+        _x = esub.add_parser(_verb); _add_remote_opts(_x, with_model=False)
+        _x.add_argument("--model", default=None)
+    _x = esub.add_parser("logs")
+    _add_remote_opts(_x, with_model=False)
+    _x.add_argument("--lines", type=int, default=100)
+    sp.set_defaults(func=cmd_engine)
+
+    sp = sub.add_parser("remote-model", help="remote model lifecycle on the target machine")
+    msub = sp.add_subparsers(dest="remote_model_cmd", required=True)
+    _x = msub.add_parser("list")
+    _add_remote_opts(_x)
+    _x.add_argument("--dest", default=None,
+                    help="parent models directory on the remote (file engines)")
+    for _verb in ("download", "inspect"):
+        _x = msub.add_parser(_verb)
+        _add_remote_opts(_x)
+        _x.add_argument("--dest", default=None,
+                        help="remote destination directory (persistent storage)")
+        _x.add_argument("--expected-sha", default=None,
+                        help="reference sha256 to compare the remote artifact against")
+    _x = msub.add_parser("verify")
+    _add_remote_opts(_x)
+    _x.add_argument("--dest", default=None)
+    _x.add_argument("--expected-sha", default=None)
+    _x = msub.add_parser("remove")
+    _add_remote_opts(_x)
+    _x.add_argument("--dest", default=None)
+    _x = msub.add_parser("reload")
+    _add_remote_opts(_x)
+    sp.set_defaults(func=cmd_remote_model)
+
+    sp = sub.add_parser("mock-lifecycle",
+                        help="full 13-stage MOCK lifecycle E2E (no real cloud)")
+    sp.add_argument("--model", default=None)
+    sp.add_argument("--engine", default=None)
+    sp.add_argument("--agent", default="opencode")
+    sp.add_argument("--fail-at", default=None,
+                    choices=("install", "download", "verify", "start",
+                             "health", "probe"),
+                    help="inject a failure at this stage (failure-path demo/tests)")
+    sp.add_argument("--json", action="store_true")
+    add_common(sp)
+    sp.set_defaults(func=cmd_mock_lifecycle)
 
     sp = sub.add_parser(
         "run",

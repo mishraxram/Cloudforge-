@@ -245,6 +245,34 @@ class SimulatedRemote:
         return result
 
     def _interpret(self, cmd: str) -> RemoteResult:
+        # Composite `stop ; start` commands (adapter restart defaults):
+        # interpret each ;-separated segment in order, like a real shell.
+        # Semicolons inside quotes (e.g. sglang's python -c) do not split.
+        segments, buf, quote = [], [], None
+        for ch in cmd:
+            if quote:
+                buf.append(ch)
+                if ch == quote:
+                    quote = None
+            elif ch in "\"'":
+                quote = ch
+                buf.append(ch)
+            elif ch == ";":
+                segments.append("".join(buf))
+                buf = []
+            else:
+                buf.append(ch)
+        segments.append("".join(buf))
+        segments = [s.strip() for s in segments if s.strip()]
+        if len(segments) > 1:
+            results = [self._interpret_single(seg) for seg in segments]
+            last = results[-1]
+            return RemoteResult(cmd, last.returncode,
+                                "".join(r.stdout for r in results),
+                                "".join(r.stderr for r in results))
+        return self._interpret_single(cmd)
+
+    def _interpret_single(self, cmd: str) -> RemoteResult:
         for needle in self.fail_on:
             if needle in cmd:
                 self._log(f"FAILED (injected): {cmd[:120]}")

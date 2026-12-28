@@ -89,8 +89,9 @@ def test_rich_ask_float_retry():
 # ------------------------------------------------------- full wizard runs
 def _wizard_inputs(budget="500"):
     # provider=mock, machine=default, budget, hours=default, engine=default,
-    # ssh=blank, model=default, vram=default, agents=default, confirm=default
-    return ["1", "", budget, "", "", "", "", "", "", ""]
+    # storage=default(0 GB), ssh=blank, model=default, vram=default,
+    # agents=default, confirm=default
+    return ["1", "", budget, "", "", "", "", "", "", "", ""]
 
 
 def test_wizard_rich_full_run_mock(tmp_path, monkeypatch):
