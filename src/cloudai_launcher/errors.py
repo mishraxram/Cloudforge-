@@ -31,3 +31,14 @@ class CompatibilityError(CloudAILaunchError):
 class ConfigPreservationError(CloudAILaunchError):
     """Raised when an agent adapter would have to overwrite an existing
     setting and the user has not approved overwriting it."""
+
+
+class InvalidModelId(CloudAILaunchError):
+    """Raised when a user-supplied model id could be misinterpreted by a
+    remote shell (audit P2-2: never execute unvalidated input)."""
+
+
+class UnsafeRemoteInput(CloudAILaunchError):
+    """Raised when a remote destination path contains shell metacharacters
+    (audit P2-2). `~` expansion is kept working by refusing unsafe paths
+    outright instead of quoting them."""

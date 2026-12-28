@@ -23,10 +23,15 @@ keyring = ["keyring>=24"]
 # Rich terminal UI for the wizard (ADR-004). Core stays stdlib-only; the
 # wizard falls back to plain prompts when this extra is absent.
 tui = ["rich>=13.7"]
-dev = ["pytest>=8", "PyYAML>=6", "rich>=13.7"]
+# Branded `cloudforge` CLI (Typer). The `cloudai` command (argparse,
+# stdlib-only) works without this extra; `cloudforge` delegates to the
+# same handlers. See cloudai_launcher/cloudforge_cli.py.
+cloudforge = ["typer>=0.12", "rich>=13.7"]
+dev = ["pytest>=8", "PyYAML>=6", "rich>=13.7", "typer>=0.12"]
 
 [project.scripts]
 cloudai = "cloudai_launcher.cli:main"
+cloudforge = "cloudai_launcher.cloudforge_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -42,12 +42,17 @@ def run_doctor(config_dir: Path | None = None) -> dict:
 
     for agent in all_agents():
         binary = agent.detect()
+        if binary:
+            detail = f"{agent.display_name} binary: {binary}"
+        elif agent.name in ("continue", "cline", "roo-code"):
+            detail = (f"{agent.display_name}: IDE extension -- configured in "
+                      "its own UI; no PATH binary expected")
+        else:
+            detail = f"{agent.display_name} binary not found (not installed)"
         checks.append({
             "name": f"agent:{agent.name}",
             "ok": binary is not None or agent.name in ("continue", "cline", "roo-code"),
-            "detail": (f"{agent.display_name} binary: {binary}"
-                       if binary else
-                       f"{agent.display_name} binary not found (IDE extension or not installed)"),
+            "detail": detail,
             "protocol": agent.protocol,
         })
     return {"checks": checks, "ok": all(c["ok"] for c in checks if not c["name"].startswith("agent:"))}

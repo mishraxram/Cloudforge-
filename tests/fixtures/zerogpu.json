@@ -1,0 +1,27 @@
+{
+  "_comment": "Offline fixture from Hugging Face official ZeroGPU docs (spaces-zerogpu page, fetched 2026-12-28): https://huggingface.co/docs/hub/en/spaces-zerogpu -- shared infrastructure, NOT a provisionable VM (no SSH, no persistent server).",
+  "source": "https://huggingface.co/docs/hub/en/spaces-zerogpu",
+  "fetched": "2026-12-28",
+  "kind": "shared-inference",
+  "provisionable_vm": false,
+  "hardware": {
+    "backing": "NVIDIA RTX Pro 6000 Blackwell (shared, dynamically allocated)",
+    "sizes": [
+      {"name": "large", "vram_gb": 48, "quota_multiplier": 1},
+      {"name": "xlarge", "vram_gb": 96, "quota_multiplier": 2}
+    ]
+  },
+  "daily_quota_minutes_included": {
+    "unauthenticated": 2,
+    "free_account": 5,
+    "pro_or_team": 40,
+    "enterprise": 60,
+    "reset": "exactly 24 hours after first GPU usage",
+    "beyond_quota": "PRO/Team/Enterprise prepaid credits at $1 per 10 minutes (PAID)"
+  },
+  "hosting": {
+    "free_personal_accounts": "up to 2 ZeroGPU Spaces (verified email, account >30 days old, good standing)",
+    "runtime": "Gradio Spaces only; @spaces.GPU duration reservations (default 60s); queueing applies"
+  },
+  "cloudforge_position": "Evaluated as a separate shared-inference option only. Not a persistent SSH VM; cannot host a private always-on coding-agent endpoint within free quotas. Included-quota use is FREE WITH LIMITS; credit-funded use is PAID and refused by --free-only."
+}

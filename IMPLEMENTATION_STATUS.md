@@ -11,6 +11,26 @@ model was downloaded, and no real coding-agent install was modified.**
 sandbox's own throwaway `~/.config/opencode/opencode.json` with a backup —
 exactly what the command is designed to do.)
 
+## Senior engineering audit (2026-12-28, independent)
+
+Independent audit of this branch (`04764c6`) recorded in
+`docs/SENIOR_ENGINEERING_AUDIT.md` (roadmap + traceability alongside).
+Local evidence on Python 3.13/OpenSSH 10.6: **2 failed / 274 passed /
+20 skipped** — both failures root-caused, neither yet fixed on this
+branch: (1) typer 0.30.1 no longer ships a standalone `click` module, so
+bare non-TTY `cloudforge` crashes at `cloudforge_cli.py:793`;
+(2) `tests/ssh_harness.py` takes fingerprint tokens from `ssh-keyscan`'s
+`# ... SSH-2.0-...` banner line, so the hermetic-sshd fixture fails and
+the 20 real-SSH tests skip silently on modern OpenSSH. Also confirmed:
+`main` CI red (macOS legs cancelled mid-run), dev branch has no CI runs,
+Oracle Always Free entitlement facts re-verified against official docs
+(match). One security-relevant gap registered: unquoted model ids/paths
+in remote shell commands (`engines/adapters.py`). Fixes are sequenced in
+`docs/IMPLEMENTATION_ROADMAP.md` (M0 = green suite + green PR CI).
+Checkpoints `e5c13ab` and the four externally-referenced brief documents
+remain unavailable/never-existed — see `docs/REQUIREMENT_TRACEABILITY.md`
+§0.
+
 ### 0.2.0 hardening pass (2026-12-28)
 
 Deep re-audit of the 0.1.0 MVP before publishing. Fixes (see `CHANGELOG.md`):
@@ -34,7 +54,18 @@ research evidence below remains valid; refreshed Dec-2026 facts are in
 
 | Check | Result |
 |---|---|
-| `python3 -m pytest tests -q` | **49 passed** (units: models/KV-math, budget guards, mock lifecycle persistence, agent merge/backup/secret hygiene, remote-script localhost invariants, tunnel argv validation; E2E: mock provider → mock engine → authenticated proxy → probes → agent config; CLI smoke tests incl. new `agents configure` regression test) |
+| `python3 -m pytest tests -q` | **170 passed** (156 after Phase 0–4 + review fixes, +14 next-milestone tests; E2E: mock provider → mock engine → authenticated proxy → probes → agent config) |
+| Post-review fixes (`0eec511`) | RunPod URL-encoded ids + identity check; both-path price revalidation; NaN/inf/unknown pricing rejected (`math.isfinite`); proxy chunked/duplicate-CL rejection + mid-stream timeout handling; exact-offer-only reuse, stopped start+verify, `previous_instance_ids` preservation — 39 regression tests ✅ |
+| Next milestone (Workstreams 2–3) | `models inspect` (catalog + official HF API metadata, unverified-labelled); separated compat labels (`hardware_fit_verified=no` offline, protocol/tool-calling unknown until probed); explicit provider `capabilities` on all 6 providers (guided declare all-False); bare `cloudforge` TTY home (doctor→wizard) / non-TTY help; `version` subcommand both CLIs; `docs/CLI.md` ✅ (14 tests) |
+| Phase 2 proxy hardening (tests + live smoke) | constant-time token compare, 413 oversized body, 400 bad Content-Length, 503 concurrency cap, 502 upstream timeout, SSE chunk streaming + client-disconnect survival, prompt graceful shutdown — all ✅ (live: no/wrong token 401, right token 200 models+chat+stream) |
+| Phase 2 provider contracts | sanitized RunPod/Vast fixtures (docs retrieved 2026-12-28, URLs in `tests/fixtures/README.md`); malformed/missing-field/429/expired-quote cases pass offline ✅ |
+| Phase 2 provenance + quote TTL | per-field provenance recorded end-to-end (RunPod cpu/ram/disk = estimated); `quoted_at` persisted in config/dashboard/plan; expired quotes (600s TTL) rejected pre-create in all providers ✅ |
+| Phase 2 recovery | interrupted probe/bootstrap runs recover to `ready` on the SAME instance (step `provision: reused`, exactly 1 mock instance); deleted/unknown-status never reused; `--new-instance` forces fresh; failed ≠ ready on repeated failure ✅ |
+| Phase 3 `cloudforge` CLI | Typer entry point delegating to the same handlers as `cloudai`; rich help; optional `cloudforge` extra keeps core stdlib-only; missing-extra exits 2 with hint ✅ (117-test suite) |
+| Phase 4 agent adapters + launch | OpenCode V2 schema write + reversible V1 migration (backup preserved, unsafe entries untouched); Codex label audit clean; setup_flow protocol-gates Codex/Claude Code; `run <agent> -- …` on both CLIs forwards argv unchanged (list argv), requires `ready` + fresh probe, propagates exit codes/signals, always cleans up tunnel ✅ (live smoke: fake agent argv/env/exit=5 verified on both CLIs) |
+| `cloudai init` (mock, no engine listening) | endpoint step `probe-failed`, agents `skipped`, persisted state `instance_created` — no fake `ok`, no agent config touched ✅ |
+| `cloudai init --yes-paid` (mock, **no** `--budget-cap`) | clean refusal: "No finite budget cap set…", no traceback ✅ |
+| `cloudai serve-mock` + `init --agent opencode` (mock) | live probe passes → state `ready`, OpenCode configured, dashboard `deployment_state: ready` ✅ |
 | `cloudai serve-mock` + `test-endpoint --tool-probe --responses-probe --anthropic-probe` | all 6 probes **ok** against the mock server (re-run 2026-12-28 for 0.2.0) |
 | `cloudai init --provider mock --engine mock --model qwen3-coder-30b-a3b-q4_k_m --gpu 4090 --agent opencode --budget-cap 200 --yes-paid --local-port 11435` | provisioned mock instance; **context auto-reduced 32768→16384 with loud `[context-reduced]` step** (0.2.0 fix), endpoint honoured `--local-port 11435`, wrote dashboard + remote script, merged OpenCode config (env-ref key only) |
 | `cloudai agents configure opencode --base-url …/v1 --model …` (fresh HOME) | crashed with AttributeError/TypeError before 0.2.0 (3 latent bugs); now merges `~/.config/opencode/opencode.json` with timestamped backup, env-ref key only ✅ |
@@ -49,6 +80,166 @@ Bugs found *by* the tests/demo and fixed during development: engines list
 showed ids not display names; Codex warning wording; Qwen3-Coder 24 GB
 fit claim corrected with KV math; provider budget guard now respects
 `--hours-per-day`; `--context`/`--local-port` exposed on `init`.
+
+## Oracle eligibility correction — payment-method signup disclosure (2026-12-28)
+
+Correction to the free-only milestone's Oracle handling. The resource
+category is unchanged (FREE WITH LIMITS), but new-account signup is no
+longer presented as an eligible free-only path: Oracle requires
+payment-method verification at signup (a temporary authorization may
+occur). Under the zero-payment-method policy CloudForge must not
+recommend creating a new Oracle account. `free_tier.FreeTierInfo`
+gained explicit metadata — `payment_method_required`,
+`verification_authorization`, `signup_restrictions`,
+`resource_limits`, `eligibility_verified_at` — populated for OCI and
+surfaced in `providers` output, the `init --free-only` step record,
+and `assert_free_only` evidence. Guidance (`auth_instructions`,
+`_provision_guidance`) no longer suggests account creation; existing
+Always Free tenancies remain usable only after the user confirms no
+paid resources and no outstanding billing exposure. CloudForge still
+never creates accounts/instances and never upgrades one. Tests:
+`test_oci_discloses_payment_method_signup_requirements`,
+`test_free_only_evidence_carries_signup_disclosure`,
+`test_oci_guidance_never_recommends_new_account`,
+`test_setup_flow_oci_step_discloses_signup_payment`,
+`test_cli_providers_disclose_oracle_payment_requirement`.
+`docs/FREE_TIER.md` gained an end-to-end deployment checklist for an
+existing free Linux VM (fingerprint verification → engine bootstrap →
+remote model download → inference test → secure tunnel → OpenCode);
+labelled as assembled from the verified command surface, **not** live-
+run against real Oracle hardware. Suite: **296 passed**.
+
+## Free-only cloud discovery + SSH trust workflow (2026-12-28)
+
+Free-tier model (`free_tier.py`, docs/FREE_TIER.md): every provider and
+free option classified FREE / FREE WITH LIMITS / TRIAL-CREDIT / PAID /
+EXCLUDED (mock=FREE simulated; OCI Always Free=FREE WITH LIMITS;
+GCP/AWS=TRIAL; RunPod/Vast=PAID; HF ZeroGPU=shared-inference
+FREE WITH LIMITS, not a VM; Colab=EXCLUDED). `ProviderInfo.free_category`
+mirrors the registry (test-enforced). Strict `--free-only`
+(`init`/`providers`, both CLIs; setup-flow category + offer/storage
+gates; `Provider.guard_free_only`) refuses paid/trial/excluded/unknown
+providers, priced offers, and storage beyond free entitlement before
+provisioning. Oracle guidance upgraded to honest guided onboarding:
+user creates the A1 instance in the OCI console (home region, AD
+choice, out-of-capacity retries without PAYG upgrade, idle-reclamation
+rule, 200 GB pool) -- CloudForge automates none of it. ARM64 engine map
+declared per engine (Ollama/llama.cpp/vLLM ARM64 builds; SGLang
+experimental; LM Studio llmster ARM64 explicitly unverified);
+`models recommend --arch` + library recommender for limited machines
+(12 GB A1 -> 7B-Q4 class only, CPU-only slowness labelled). Offline
+fixtures from official docs fetched 2026-12-28
+(`tests/fixtures/oracle_free_tier.json`, `zerogpu.json`).
+
+**Security-review correction:** earlier wording billed `accept-new`
+host-key onboarding as a trust feature. It is trust-on-first-use
+(TOFU) -- OpenSSH records whatever key is presented, with no
+independent verification (on many distros as hashed `|1|` entries).
+New explicit fingerprint workflow (`tunnel.py` +
+`cloudforge|cloudai ssh fingerprint|trust|status`): scan -> compare
+SHA256 fingerprint out-of-band -> pin + verified registry; only then
+is a host "verified" (enforced via pin file + StrictHostKeyChecking
+yes, alias `verified`). Executor auto-upgrades verified hosts;
+mismatched fingerprints and different-key re-pins refused; inference
+stays loopback-only by default. Tests: `tests/test_free_tier.py`,
+`tests/test_ssh_trust.py` (real loopback sshd). Suite: **291 passed**
+(257 prior + 34 new; local Linux, sshd tests skip cleanly where
+unavailable). No real cloud contacted,
+no account/resource created, no live free-hardware inference claimed.
+
+## Real SSH transport validation + provider storage research (2026-12-28)
+
+Transport is now validated against a **real local OpenSSH daemon**
+(loopback-only hermetic harness, test-only keys, fingerprint-verified
+known_hosts; skips cleanly where sshd is unavailable):
+
+- `SSHExecutor` + tunnel: remote execution, exit-code propagation,
+  UTF-8 stdout/stderr separation, safe quoting round-trip, bounded
+  timeout + recovery, host-key mismatch rejection, unknown-host
+  fail-closed (`ask`+BatchMode) and `accept-new` onboarding, closed-port
+  failure → recovery, wrong-key denial without secret leakage.
+  `strict_host_key_checking="no"` is now rejected by construction in
+  both `SSHExecutor` and `build_tunnel_command`; explicit
+  `known_hosts_file` pinning supported.
+- Real `-L` tunnel to a loopback mock inference server: `/v1/models`
+  and chat through the forward, 401-without-token / 200-with-token,
+  serving report through the tunnel, fake agent process reaching the
+  endpoint through the tunnel, termination closes the local port.
+  **Levels kept separate:** transport = real SSH; inference = mock
+  server; no real model/agent compatibility claimed.
+
+Provider storage research (official docs fetched 2026-12-28,
+`docs/STORAGE_PROVIDERS.md`): RunPod network volumes (v2 list/create/
+delete, $0.09/GB/mo STANDARD billed hourly from creation, increase-only
+size, Secure-Cloud attach at `/workspace`) and Vast local volumes
+(machine-bound, offer-priced, attach at instance creation via
+`volume_info`, delete only when unused). Adapters now implement
+**read-only listing** from the documented shapes (offline fixtures in
+`tests/fixtures/`) and RunPod's documented estimate; **every billable
+create/attach/detach/delete remains disabled** and makes zero HTTP
+calls (asserted). No real credentials used. Suite: **257 passed**
+(local Linux; Windows/macOS via CI matrix when pushed — sshd-dependent
+tests skip cleanly there if unavailable).
+
+## Remote engine + model lifecycle (mock-first, 2026-12-28)
+
+Central workflow completed end-to-end **in simulation** (no real cloud
+touched, zero cost): mock provider → instance → persistent volume →
+simulated-remote engine install (version-verified) → resource gate →
+model download ON REMOTE → checksum verify → start → remote health →
+local serving probes (separated protocols) → tunnel simulation →
+existing-agent configure + fake-executable launch → compute stop →
+storage survival → recovery re-probe (`mock_workflow.py`, CLI
+`mock-lifecycle`, `--fail-at` exercises every failure stage).
+
+- `remote.py`: `RemoteExecutor` protocol; `SSHExecutor` (host-key
+  checking always on, shell-safe argv) + `SimulatedRemote` (stateful,
+  JSON-persisted, failure/corruption injection, interprets the exact
+  adapter vocabulary incl. composite restart commands).
+- `engines/lifecycle.py` + adapter lifecycle vocabulary (version /
+  stop / restart / list / remove / download / checksum / logs per
+  engine): results only from verified evidence.
+- `model_service.py`: remote disk/RAM/GPU observation + disk gate,
+  download with parsed progress to remote persistent storage, checksum
+  verification (reference comparison when supplied; digest-prefix
+  evidence for ollama listings; mismatch ⇒ not ok), remove/reload/inspect.
+- `health.serving_report`: chat/streaming/tool + Responses + Anthropic
+  kept separate; per-agent compatibility derived per-protocol only.
+- CLI: `engine …`, `remote-model …`, `mock-lifecycle`, `init
+  --simulate-remote` on both entry points; wizard step 5 gained the
+  persistent-storage selection flowing into setup config.
+- Cross-platform: atomic writes, UTF-8 subprocess decoding, argv-only
+  SSH/tunnel, pathlib state; CI matrix already spans
+  ubuntu/windows/macos × py3.10–3.13 (see `.github/workflows/ci.yml`).
+  This sandbox verifies Linux behaviour only — Windows/macOS results
+  are CI-verified once pushed, not locally claimed.
+
+Suite: **234 passed**. Real-VM SSH lifecycle verification remains gated
+by the zero-cost policy (mock/simulation evidence only). **Next
+milestone:** real-provider verification path readiness (RunPod/Vast
+storage + engine bootstrap over SSHExecutor against a user-supplied
+free/test VM), then native-agent Phase 5 design gate.
+
+## Storage abstraction + command groups (brief Phase 2/3)
+
+Provider-neutral `StorageVolume` surface on `CloudProvider` (purposes:
+model_weights / model_cache / workspace / checkpoints / logs). Mock
+implements persisted volumes (CRUD, attach/detach; volumes survive
+compute deletion, delete is confirm-gated and destroys data). Real
+adapters honestly report `persistent_storage=False` until implemented
+live. `init --persistent-storage-gb/--storage-purpose` creates+attaches
+where supported and records the step otherwise.
+
+Command groups on both CLIs, all mapped to real handlers: `instances
+list/show`, `storage list/create/delete`, `connect status/test`,
+`costs estimate/usage`, `config show` (redacted), `logs` (redacted).
+
+Hardening (brief Phase 1.9/1.5/1.7): `CLOUDFORGE_API_KEY` preferred with
+legacy `ASTRA_CLOUD_API_KEY` honoured (dual-export snippets, new configs
+write the preferred name); atomic `config.json` writes; bounded retry
+(429/5xx, reads only — creates never blind-retried) + provider error
+redaction; `run --dry-run/--print-env` (guards + probe, redacted plan,
+executes nothing). Suite: **190 passed**.
 
 ## Checklist vs spec sections
 

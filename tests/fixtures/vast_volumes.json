@@ -1,0 +1,25 @@
+{
+  "_comment": "Offline contract fixture shaped from the official Vast.ai API reference (GET /api/v0/volumes, fetched 2026-12-28): https://docs.vast.ai/api-reference/volumes/list-volumes -- documented example mixes volume + machine fields; core volume fields kept here (id, status, disk_space, machine_id, storage_total_cost, instances).",
+  "volumes": [
+    {
+      "id": 12345,
+      "status": "attached",
+      "disk_space": 100,
+      "machine_id": 777,
+      "storage_total_cost": 0.5,
+      "instances": [
+        {
+          "id": 987654
+        }
+      ]
+    },
+    {
+      "id": 12346,
+      "status": "available",
+      "disk_space": 50,
+      "machine_id": 778,
+      "storage_total_cost": 0.25,
+      "instances": []
+    }
+  ]
+}

@@ -73,10 +73,11 @@ class ClaudeCodeAgent(CodingAgent):
             return result
 
         path = self.config_path()
-        token_env = os.environ.get("ASTRA_CLOUD_API_KEY", "")
+        token_env = (os.environ.get("CLOUDFORGE_API_KEY")
+                         or os.environ.get("ASTRA_CLOUD_API_KEY", ""))
         if not token_env:
             result.warnings.append(
-                "write_secret requested but ASTRA_CLOUD_API_KEY is not set "
+                "write_secret requested but neither CLOUDFORGE_API_KEY nor legacy ASTRA_CLOUD_API_KEY is set "
                 "in the environment; refusing to write an empty token."
             )
             return result

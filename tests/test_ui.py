@@ -89,8 +89,9 @@ def test_rich_ask_float_retry():
 # ------------------------------------------------------- full wizard runs
 def _wizard_inputs(budget="500"):
     # provider=mock, machine=default, budget, hours=default, engine=default,
-    # ssh=blank, model=default, vram=default, agents=default, confirm=default
-    return ["1", "", budget, "", "", "", "", "", "", ""]
+    # storage=default(0 GB), ssh=blank, model=default, vram=default,
+    # agents=default, confirm=default
+    return ["1", "", budget, "", "", "", "", "", "", "", ""]
 
 
 def test_wizard_rich_full_run_mock(tmp_path, monkeypatch):
@@ -101,10 +102,15 @@ def test_wizard_rich_full_run_mock(tmp_path, monkeypatch):
     assert outcome["cancelled"] is False
     out = clean(buf)
     for probe in ("STEP 1/9", "STEP 9/9", "Choose a cloud provider",
-                  "Cost estimate", "Setup complete"):
+                  "Cost estimate", "instance_created"):
         assert probe in out, probe
     assert (tmp_path / "out" / "remote-setup.sh").is_file()
-    assert (tmp_path / "opencode.json").is_file()
+    # Phase 1 truthfulness: no engine is listening during the wizard run,
+    # so the deployment is NOT ready and agents must NOT be configured
+    # against a dead endpoint.
+    assert not (tmp_path / "opencode.json").exists()
+    assert outcome["result"].state == "instance_created"
+    assert outcome["result"].agent_results == []
 
 
 def test_wizard_plain_full_run_mock(tmp_path, monkeypatch, capsys):
@@ -115,7 +121,9 @@ def test_wizard_plain_full_run_mock(tmp_path, monkeypatch, capsys):
     assert outcome["cancelled"] is False
     out = capsys.readouterr().out
     assert "STEP 9/9 -- Review + run" in out
-    assert "Setup complete" in out
+    # No live engine during the scripted run -> honestly "not ready".
+    assert "not ready" in out
+    assert outcome["result"].state == "instance_created"
 
 
 def test_wizard_error_screen_not_traceback(tmp_path, monkeypatch):

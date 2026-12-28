@@ -7,6 +7,7 @@ agent adapter before it touches a user's file.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import time
 from dataclasses import dataclass, field
@@ -32,6 +33,26 @@ class AppConfig:
     budget_cap_usd: float = 0.0
     hourly_usd: float = 0.0
     mock: bool = False
+    # Truthful deployment state (Phase 1): planned | provisioning |
+    # instance_created | waiting_for_ssh | bootstrapping |
+    # model_downloading | engine_starting | checking_endpoint | ready |
+    # failed | stopping | stopped | deleting | deleted | unknown.
+    # `ready` is only ever recorded after a real endpoint probe passes.
+    deployment_state: str = "unknown"
+    deployment_detail: str = ""
+    # Exact provider offer/GPU-type id that was reviewed and created.
+    offer_id: str = ""
+    # Previously tracked instances that were superseded (new-instance runs,
+    # offer mismatch, legacy configs without an offer id). They stay tracked
+    # here so a possibly-billable instance is never silently orphaned --
+    # the operator must stop/delete them explicitly in the provider console.
+    previous_instance_ids: list[str] = field(default_factory=list)
+    # Persistent storage attached to the deployment ("" / 0 = none).
+    storage_id: str = ""
+    storage_purpose: str = ""
+    persistent_storage_gb: float = 0.0
+    # Epoch seconds when the reviewed quote was fetched (0.0 = unknown).
+    offer_quoted_at: float = 0.0
     updated_at: str = ""
 
     def to_dict(self) -> dict:
@@ -58,11 +79,16 @@ def load_config(config_dir: Path | None = None) -> AppConfig:
 
 
 def save_config(config: AppConfig, config_dir: Path | None = None) -> Path:
+    """Persist atomically (temp file + os.replace in the same directory):
+    a crash or Ctrl-C mid-write can never leave a truncated config.json
+    that loses the recorded deployment/instance tracking."""
     directory = config_dir or default_config_dir()
     directory.mkdir(parents=True, exist_ok=True)
     config.updated_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     path = config_path(directory)
-    path.write_text(json.dumps(config.to_dict(), indent=2) + "\n", encoding="utf-8")
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(config.to_dict(), indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
     return path
 
 

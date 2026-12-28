@@ -26,8 +26,11 @@ own local permission model, unchanged.
 | Cross-platform CLI + wizard | `cli.py`, `wizard.py`, `setup_flow.py` | argparse; wizard is stdlib `input()` (no deps) |
 | Cloud provider adapters | `providers/{mock,runpod,vast,hyperscalers}.py` | One ABC: auth / offers / provision / start / stop / delete |
 | Provisioning manager | `setup_flow.py` (guarded `provision`) | Paid + budget guards in `providers/base.py::guard_paid` |
+| Engine lifecycle service | `engines/lifecycle.py` | install (version-verified) / start / stop / restart / health / models / logs / diagnose over any executor |
 | Remote bootstrapper | `remote_bootstrap.py` | Generates reviewable bash; runs **only** on the remote |
+| Remote execution | `remote.py` | `RemoteExecutor` protocol: `SSHExecutor` (host-key checking always on) + `SimulatedRemote` (stateful, labelled test double) |
 | Inference engine adapters | `engines/adapters.py` | Per-engine install/serve/auth/API honesty |
+| Model lifecycle service | `model_service.py` | remote resource gate → download to persistent storage → checksum verify → remove/reload/inspect |
 | Model registry + downloader | `models_registry.py` (catalog + HF search) | Download = remote script (`ollama pull` / `huggingface-cli`) |
 | Compatibility checker | `compatibility.py` | weights×1.15 + KV(ctx) + 1 GB vs VRAM/RAM; disk check |
 | Endpoint manager | `tunnel.py`, `proxy.py` | SSH `-L` tunnel; localhost token-auth reverse proxy |
@@ -84,9 +87,51 @@ New provider = implement `CloudProvider` (6 methods) + register in
 `CodingAgent.configure` with backup+merge discipline. New models = append to
 `CATALOG` in `models_registry.py` (with licence + quant sizes + KV/token).
 
+## Remote lifecycle (engine + model)
+
+```
+provider → instance → persistent volume → [RemoteExecutor] → engine install
+→ resource gate (remote disk vs catalog need) → model download ON REMOTE
+→ checksum verify → engine start (loopback only) → remote health curl
+→ tunnel/proxy → existing coding agent
+```
+
+All lifecycle operations go through `RemoteExecutor` (`remote.py`): real
+SSH (`StrictHostKeyChecking=ask`, never disabled; a host pinned through the
+explicit fingerprint trust workflow -- `cloudforge ssh trust`, docs/FREE_TIER.md
+-- is enforced with `yes`; `accept-new` is TOFU only and never counts as
+verified) or `SimulatedRemote`, a
+deterministic stateful simulator that interprets the exact adapter command
+vocabulary and persists virtual state to JSON. Lifecycle services
+(`engines/lifecycle.py`, `model_service.py`) only ever report verified
+evidence (version probe after install, remote health curl after start,
+engine listing + sha256 for verification). `mock_workflow.py` runs the
+whole chain as a labelled 13-stage mock E2E with per-stage failure
+injection. Serving compatibility (`health.serving_report`) keeps Chat
+Completions / Responses / Anthropic Messages results strictly separate.
+
+## Transport validation levels (honest labels)
+
+Three different evidence levels exist in this codebase — never conflate them:
+
+1. **Real SSH transport** — `SSHExecutor` and the `-L` tunnel validated
+   against a genuine local OpenSSH daemon (`tests/ssh_harness.py`):
+   execution, exit codes, UTF-8, timeouts, quoting, host-key
+   seeding/verification/mismatch/onboarding, connection-failure
+   recovery, forwarding, auth, termination cleanup. Loopback only.
+2. **Simulated inference** — the HTTP endpoint behind the tunnel in
+   tests is the local mock server (`mock_server.py`); lifecycle state
+   on the "remote" is `SimulatedRemote`. Fake-agent launches prove
+   process plumbing, not agent compatibility.
+3. **Real model inference / real cloud** — NOT exercised (zero-cost
+   policy). No claim is made from levels 1–2 about live providers,
+   GPUs, or engines on real VMs.
+
 ## Known limitations (honest list)
 
 - Hyperscaler provisioning is guided, not automated (quota/billing reality).
+- Real-cloud engine/model lifecycle is exercised against the simulator;
+  live SSH verification against a real VM remains gated by the zero-cost policy.
 - RunPod lifecycle start/stop endpoints follow the v2 pods resource shape;
   errors are surfaced verbatim if a deployment’s API differs.
 - Cline/Roo are guided (extension settings aren’t a stable public file API).

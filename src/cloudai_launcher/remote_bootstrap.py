@@ -67,7 +67,8 @@ def _env_file_section() -> str:
 # --- secrets live on the remote in a 0600 env file (created interactively) --
 # The operator supplies CLOUDAI_API_KEY on the remote; it is never embedded
 # in this script and never copied into coding-agent config files as a
-# literal (agents reference the ASTRA_CLOUD_API_KEY env var instead).
+# literal (agents reference the CLOUDFORGE_API_KEY env var instead;
+# legacy ASTRA_CLOUD_API_KEY still honoured).
 if [ -z "${CLOUDAI_API_KEY:-}" ]; then
   echo "Set CLOUDAI_API_KEY in the environment before running this script:"
   echo "  export CLOUDAI_API_KEY=$(openssl rand -hex 32)"

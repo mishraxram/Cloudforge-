@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -72,7 +73,10 @@ def test_cli_agents_configure_does_not_crash(tmp_path):
     assert "changed=True" in out.stdout
     assert cfg.is_file()
     text = cfg.read_text(encoding="utf-8")
-    assert "{env:ASTRA_CLOUD_API_KEY}" in text  # env ref only, never a literal secret
+    # Phase 4 (V2): credential is the env-var NAME in `env: [...]`, never a literal secret.
+    data = json.loads(text)
+    assert data["providers"]["astra-cloud"]["env"] == ["CLOUDFORGE_API_KEY"]
+    assert "your-local-proxy" not in text
 
 
 def test_cli_init_mock_dry_run(tmp_path):

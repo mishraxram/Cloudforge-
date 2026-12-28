@@ -73,7 +73,8 @@ class _GuidedProvider(CloudProvider):
 
     def provision(self, spec: InstanceSpec, *, confirm_paid: bool = False,
                   budget_cap_usd: float = 0.0,
-                  hours_per_day: float = 24.0) -> Instance:
+                  hours_per_day: float = 24.0,
+                  allow_uncapped: bool = False) -> Instance:
         raise ProviderError(
             f"{self.info.display_name} automated provisioning is GUIDED, not "
             f"automatic, in this MVP.\n{self._provision_guidance(spec)}\n{GUIDANCE_TAIL}"
@@ -114,12 +115,17 @@ class GcpProvider(_GuidedProvider):
     info = ProviderInfo(
         name="gcp", display_name="Google Cloud (guided)",
         auth_summary="gcloud auth login (official OAuth).",
+        free_category="TRIAL_CREDIT",
         free_summary="$300/90-day trial EXCLUDES GPUs (cannot add GPUs, "
                      "Marketplace or quota increases during trial); "
                      "always-free e2-micro has no GPU.",
         gpu_summary="T4/L4/A2/A3 shapes exist, but need a billing account "
                     "+ per-region GPU quota (new projects start at 0).",
         automation="guided (CLI auth + generated bootstrap)",
+        capabilities={"offers": False, "provisioning": False,
+                      "ssh_details": False, "lifecycle": False,
+                      "persistent_storage": False, "billing_usage": False,
+                      "snapshots": False, "idempotent_create": False},
     )
 
     def auth_instructions(self) -> str:
@@ -149,29 +155,82 @@ class OciProvider(_GuidedProvider):
     info = ProviderInfo(
         name="oci", display_name="Oracle Cloud / OCI (guided)",
         auth_summary="oci session authenticate (official browser/OAuth flow).",
+        free_category="FREE_WITH_LIMITS",
         free_summary="Always Free (never expires): 2 Arm OCPUs + 12 GB RAM, "
                      "home region only, NO GPU -- halved from 4/24 GB in "
                      "June 2026. $300/30-day trial can rent GPU shapes briefly.",
         gpu_summary="GPU shapes (A10, L4, A100, H100...) are paid/trial only; "
                     "Always Free shapes host only small CPU models.",
         automation="guided (CLI auth + generated bootstrap)",
+        capabilities={"offers": False, "provisioning": False,
+                      "ssh_details": False, "lifecycle": False,
+                      "persistent_storage": False, "billing_usage": False,
+                      "snapshots": False, "idempotent_create": False},
     )
 
     def auth_instructions(self) -> str:
         return (
             "1. Install the OCI CLI, then run: oci session authenticate\n"
             "2. Pick your home region carefully -- Always Free compute "
-            "exists ONLY there.\n"
-            "3. Verify with: oci iam region-subscription list"
+            "exists ONLY there (it cannot be changed casually later).\n"
+            "3. Verify with: oci iam region-subscription list\n"
+            "4. SIGNUP DISCLOSURE: creating a NEW Oracle account requires "
+            "payment-method verification (a temporary authorization may "
+            "occur). Under CloudForge's zero-payment-method policy, "
+            "creating a new Oracle account is NOT recommended and is "
+            "not an eligible free-only option. If you already have an "
+            "Always Free tenancy, confirm in the console that it has "
+            "no paid resources and no outstanding billing exposure (no "
+            "Pay-As-You-Go upgrade) before using it. CloudForge never "
+            "creates accounts, instances, or billing profiles, and "
+            "never upgrades an account.\n"
+            "5. In the console, check tenancy limits for "
+            "VM.Standard.A1.Flex in your home region before creating."
         )
 
     def _provision_guidance(self, spec: InstanceSpec) -> str:
         return (
-            "Free path: create VM.Standard.A1.Flex (2 OCPU / 12 GB) in your "
-            "home region and run a 7B-class Q4 model CPU-only (slow smoke "
-            "test), OR use trial credits on a GPU shape and plan to stop/"
-            "delete before day 30. Arm64 only: confirm your engine image "
-            "ships arm64 builds."
+            "GUIDED, MANUAL: you create the instance yourself in the OCI "
+            "console -- CloudForge cannot and does not create it, and "
+            "never upgrades accounts. SIGNUP DISCLOSURE: new Oracle "
+            "accounts require payment-method verification (temporary "
+            "authorization may occur); under the zero-payment-method "
+            "policy new signups are NOT an eligible free-only option. "
+            "Existing Always Free tenancy only -- first confirm it has "
+            "no paid resources and no outstanding billing exposure.\n"
+            "Free path (existing Always Free tenancy, never expires):\n"
+            "1. Console > Compute > Instances > Create instance, in your "
+            "HOME region only (Always Free outside it is billed).\n"
+            "2. Shape: VM.Standard.A1.Flex, Arm, 2 OCPU / 12 GB total "
+            "(1,500 OCPU-hours + 9,000 GB-hours/month free). Pick an "
+            "availability domain other than South Korea North "
+            "(Chuncheon). Alternatively VM.Standard.E2.1.Micro (AMD x86_64, "
+            "1/8 OCPU, 1 GB) -- much weaker; prefer A1.\n"
+            "3. Image must be labelled 'Always Free-eligible'. Boot volume "
+            "counts toward the shared 200 GB block-volume pool (boot + "
+            "block volumes combined).\n"
+            "4. Attach your SSH public key. If creation fails with 'out of "
+            "host capacity', that is a temporary shortage: retry other "
+            "ADs or later. Do NOT upgrade to Pay-As-You-Go to chase "
+            "capacity -- on a zero budget that turns a free VM into a "
+            "bill.\n"
+            "5. IDLE RECLAMATION: Oracle may reclaim idle Always Free "
+            "instances -- over 7 days, p95 CPU <20% AND network <20% AND "
+            "(A1) memory <20% counts as idle. Keep the instance doing "
+            "real work or accept it may be reclaimed.\n"
+            "6. After creation, note the public IP. Verify the SSH host "
+            "key before connecting: `cloudforge ssh fingerprint --host "
+            "<ip>`, compare the SHA256 fingerprint with the one on the "
+            "instance details page in the console, then "
+            "`cloudforge ssh trust --host <ip> --fingerprint SHA256:...`. "
+            "Never use accept-new as a substitute for this check.\n"
+            "7. Run a 7B-class Q4 model CPU-only (slow smoke test) with an "
+            "arm64-capable engine (Ollama / llama.cpp / vLLM ARM builds) "
+            "for smoke-testing; coding-class work needs bigger models "
+            "than 12 GB RAM comfortably holds at large context.\n"
+            "Trial path (NOT free): $300/30-day trial credits can rent GPU "
+            "shapes briefly -- plan to stop/delete before day 30; "
+            "--free-only refuses this category."
         )
 
 
@@ -181,11 +240,16 @@ class AwsProvider(_GuidedProvider):
     info = ProviderInfo(
         name="aws", display_name="Amazon Web Services (guided)",
         auth_summary="aws configure / aws sso login (official).",
+        free_category="TRIAL_CREDIT",
         free_summary="Free plan/credits cover select services only; new "
                      "accounts start with 0 quota for NVIDIA GPU instances.",
         gpu_summary="g5/g6 (L4/A10G...), p4/p5 etc. after a Service Quotas "
                     "increase for 'Running On-Demand G and VT instances'.",
         automation="guided (CLI auth + generated bootstrap)",
+        capabilities={"offers": False, "provisioning": False,
+                      "ssh_details": False, "lifecycle": False,
+                      "persistent_storage": False, "billing_usage": False,
+                      "snapshots": False, "idempotent_create": False},
     )
 
     def auth_instructions(self) -> str:
