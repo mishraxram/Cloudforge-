@@ -6,6 +6,12 @@ All notable changes are documented here. Format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Package attribution cleaned up: `pyproject.toml` author is now the sole
+  maintainer, and a `.mailmap` unifies the maintainer's commit identities
+  so contributor listings show a single contributor.
+
 ## [0.2.0] — 2026-12-28
 
 Hardening + correctness pass over the 0.1.0 MVP, plus refreshed Dec-2026

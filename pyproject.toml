@@ -9,7 +9,7 @@ description = "Launch open-weight AI models on cloud GPU machines and connect lo
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-authors = [{ name = "CloudAI Launcher contributors" }]
+authors = [{ name = "RAMESHVAR MISHRA" }]
 # Core runtime is stdlib-only on purpose (see docs/ADR-001). Optional extras:
 dependencies = []
 
