@@ -1,0 +1,386 @@
+"""Branded `cloudforge` CLI (Typer), alongside the original `cloudai` CLI.
+
+Phase 3 of docs/IMPLEMENTATION_PLAN.md. The `cloudai` entry point
+(argparse, stdlib-only core — ADR-001) is unchanged; `cloudforge` is the
+product-facing command name with richer help (Typer + Rich). Every
+command here builds the same namespace the argparse parser builds and
+delegates to the same `cmd_*` handlers in `cli.py`, so behavior, guards
+(finite budget cap, paid confirmation, ready-only agent configuration)
+and exit codes are identical across both entry points.
+
+Typer lives in the optional `cloudforge` extra (`pip install
+"cloudai-launcher[cloudforge]"`). Without it, `cloudforge` prints the
+install hint and exits 2 instead of crashing with an import traceback.
+"""
+from __future__ import annotations
+
+import sys
+from enum import Enum
+from types import SimpleNamespace
+
+try:  # optional extra; cloudai core stays stdlib-only
+    import typer
+except ImportError:  # pragma: no cover - exercised via monkeypatch in tests
+    typer = None  # type: ignore[assignment]
+
+from . import __version__
+from .agents import AGENT_NAMES
+from .errors import CloudAILaunchError
+from .providers import PROVIDER_NAMES
+
+INSTALL_HINT = (
+    "The `cloudforge` command needs the optional Typer extra:\n"
+    '  pip install "cloudai-launcher[cloudforge]"\n'
+    "The original `cloudai` command works without it (stdlib-only core)."
+)
+
+
+def _require_typer():
+    if typer is None:
+        print(INSTALL_HINT, file=sys.stderr)
+        raise SystemExit(2)
+    return typer
+
+
+def _run(handler, namespace):
+    """Call a shared cli.py handler with cloudai-identical error semantics."""
+    try:
+        rc = handler(namespace) or 0
+    except CloudAILaunchError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=2) from exc
+    except BrokenPipeError:
+        rc = 0
+    if rc:
+        raise typer.Exit(code=rc)
+
+
+class _ProviderName(str, Enum):
+    mock = "mock"
+    runpod = "runpod"
+    vast = "vast"
+    gcp = "gcp"
+    oci = "oci"
+    aws = "aws"
+
+
+_AgentName = Enum(
+    "AgentName",
+    {name.upper().replace("-", "_"): name for name in AGENT_NAMES},
+    type=str,
+)
+
+
+def build_app():
+    """Build the Typer application (imported lazily by entry point/tests)."""
+    _require_typer()
+    from . import cli as _cli
+
+    app = typer.Typer(
+        name="cloudforge",
+        help="CloudForge — launch open-weight models on cloud GPUs and "
+             "connect your local coding agents. (The original `cloudai` "
+             "command remains fully supported.)",
+        no_args_is_help=True,
+    )
+
+    def _version_callback(value: bool):
+        if value:
+            typer.echo(f"cloudforge {__version__}")
+            raise typer.Exit()
+
+    @app.callback()
+    def _root(
+        version: bool = typer.Option(
+            None, "--version", is_eager=True, callback=_version_callback,
+            help="Show version and exit."),
+    ):
+        pass
+
+    # -- simple delegating commands -------------------------------------
+    @app.command()
+    def doctor(config_dir: str = typer.Option(None, "--config-dir")):
+        """Check local readiness + provider/agent visibility."""
+        _run(_cli.cmd_doctor, SimpleNamespace(config_dir=config_dir))
+
+    @app.command()
+    def providers(config_dir: str = typer.Option(None, "--config-dir")):
+        """Compare cloud providers honestly."""
+        _run(_cli.cmd_providers, SimpleNamespace(config_dir=config_dir))
+
+    @app.command()
+    def engines():
+        """Inference engine comparison."""
+        _run(_cli.cmd_engines, SimpleNamespace())
+
+    @app.command()
+    def status(config_dir: str = typer.Option(None, "--config-dir")):
+        """Dashboard for the saved setup (incl. deployment state)."""
+        _run(_cli.cmd_status, SimpleNamespace(config_dir=config_dir))
+
+    @app.command()
+    def offers(
+        provider: _ProviderName,
+        min_vram: float = typer.Option(0.0, "--min-vram"),
+    ):
+        """Live offers + auth steps for one provider."""
+        _run(_cli.cmd_offers,
+             SimpleNamespace(provider=provider.value, min_vram=min_vram))
+
+    @app.command()
+    def wizard(
+        config_dir: str = typer.Option(None, "--config-dir"),
+        output_dir: str = typer.Option(None, "--output-dir"),
+        plain: bool = typer.Option(False, "--plain",
+                                   help="Plain numbered prompts instead of the rich TUI."),
+    ):
+        """Interactive step-by-step setup (steps 1-9)."""
+        _run(_cli.cmd_wizard,
+             SimpleNamespace(config_dir=config_dir, output_dir=output_dir, plain=plain))
+
+    @app.command()
+    def init(
+        provider: _ProviderName = _ProviderName.mock,
+        engine: str = typer.Option("", help="ollama|vllm|llama.cpp|sglang|lmstudio|mock"),
+        model: str = typer.Option("qwen2.5-coder-7b-q4_k_m",
+                                  help="Catalog id, HF id (owner/name), or custom id."),
+        agent: list[str] = typer.Option(
+            None, "--agent",
+            help="Coding agent to configure (repeatable): " + ",".join(AGENT_NAMES)),
+        gpu: str = typer.Option("", help="Substring filter for the GPU offer, e.g. 4090."),
+        local_port: int = typer.Option(11434),
+        context: int = typer.Option(32768),
+        budget_cap: float = typer.Option(
+            0.0, "--budget-cap",
+            help="Max USD per 30 days (client-side estimate ceiling). REQUIRED "
+                 "finite cap for paid provisioning; 0 is refused unless "
+                 "--allow-uncapped-budget is passed."),
+        allow_uncapped_budget: bool = typer.Option(
+            False, "--allow-uncapped-budget",
+            help="ADVANCED: accept provisioning WITHOUT a finite budget cap."),
+        hours_per_day: float = typer.Option(8.0),
+        yes_paid: bool = typer.Option(False, "--yes-paid",
+                                      help="Explicitly confirm creating PAID resources."),
+        dry_run: bool = typer.Option(False, "--dry-run",
+                                     help="Plan only; no provisioning, no agent edits."),
+        new_instance: bool = typer.Option(
+            False, "--new-instance",
+            help="Always provision fresh instead of reusing the recorded instance."),
+        no_agents: bool = typer.Option(False, "--no-agents"),
+        force_agent_model: bool = typer.Option(False, "--force-agent-model"),
+        ssh_host: str = typer.Option(""),
+        ssh_user: str = typer.Option("ubuntu"),
+        ssh_port: int = typer.Option(22),
+        execute_remote: bool = typer.Option(
+            False, "--execute-remote",
+            help="Run the bootstrap script over SSH (off by default)."),
+        output_dir: str = typer.Option(None, "--output-dir"),
+        json_output: bool = typer.Option(False, "--json"),
+        config_dir: str = typer.Option(None, "--config-dir"),
+    ):
+        """Non-interactive setup (mock by default-safe flags)."""
+        _run(_cli.cmd_init, SimpleNamespace(
+            provider=provider.value, engine=engine, model=model,
+            agent=list(agent or []), gpu=gpu, local_port=local_port,
+            context=context, budget_cap=budget_cap,
+            allow_uncapped_budget=allow_uncapped_budget,
+            hours_per_day=hours_per_day, yes_paid=yes_paid, dry_run=dry_run,
+            new_instance=new_instance, no_agents=no_agents,
+            force_agent_model=force_agent_model, ssh_host=ssh_host,
+            ssh_user=ssh_user, ssh_port=ssh_port,
+            execute_remote=execute_remote, output_dir=output_dir,
+            json=json_output, config_dir=config_dir,
+        ))
+
+    @app.command("bootstrap-script")
+    def bootstrap_script(
+        engine: str = typer.Option("ollama"),
+        model: str = typer.Option("qwen3-coder-30b-a3b-q4_k_m"),
+        output: str = typer.Option("remote-setup.sh"),
+    ):
+        """Generate the remote setup script only."""
+        _run(_cli.cmd_bootstrap_script,
+             SimpleNamespace(engine=engine, model=model, output=output))
+
+    @app.command("test-endpoint")
+    def test_endpoint(
+        base_url: str = typer.Option(..., "--base-url"),
+        model: str = typer.Option(...),
+        api_key: str = typer.Option(None, "--api-key"),
+        tool_probe: bool = typer.Option(False, "--tool-probe"),
+        responses_probe: bool = typer.Option(False, "--responses-probe",
+                                             help="Also probe POST /v1/responses (Codex)."),
+        anthropic_probe: bool = typer.Option(False, "--anthropic-probe",
+                                             help="Also probe POST /v1/messages (Claude Code)."),
+    ):
+        """Verify /models, chat, streaming (+protocol probes)."""
+        _run(_cli.cmd_test_endpoint, SimpleNamespace(
+            base_url=base_url, model=model, api_key=api_key,
+            tool_probe=tool_probe, responses_probe=responses_probe,
+            anthropic_probe=anthropic_probe))
+
+    @app.command("serve-mock")
+    def serve_mock(
+        model: str = typer.Option("qwen2.5-coder-7b-q4_k_m"),
+        host: str = typer.Option("127.0.0.1"),
+        port: int = typer.Option(11435),
+        api_key: str = typer.Option(None, "--api-key"),
+    ):
+        """Run the local mock inference server (tests/demo only)."""
+        _run(_cli.cmd_serve_mock,
+             SimpleNamespace(model=model, host=host, port=port, api_key=api_key))
+
+    @app.command()
+    def proxy(
+        upstream: str = typer.Option(..., help="e.g. http://127.0.0.1:11434/v1 via SSH tunnel"),
+        token: str = typer.Option(..., help="Local token agents must present."),
+        host: str = typer.Option("127.0.0.1"),
+        port: int = typer.Option(4000),
+        upstream_key: str = typer.Option(None, "--upstream-key"),
+        upstream_key_env: str = typer.Option(None, "--upstream-key-env"),
+        i_understand_exposure: bool = typer.Option(
+            False, "--i-understand-exposure",
+            help="Allow non-localhost bind (only behind TLS; see SECURITY.md)."),
+        max_body_mb: int = typer.Option(32, "--max-body-mb"),
+        upstream_timeout: float = typer.Option(300.0, "--upstream-timeout"),
+        max_inflight: int = typer.Option(8, "--max-inflight"),
+    ):
+        """Authenticated local proxy in front of a tunnel/endpoint."""
+        _run(_cli.cmd_proxy, SimpleNamespace(
+            upstream=upstream, token=token, host=host, port=port,
+            upstream_key=upstream_key, upstream_key_env=upstream_key_env,
+            i_understand_exposure=i_understand_exposure,
+            max_body_mb=max_body_mb, upstream_timeout=upstream_timeout,
+            max_inflight=max_inflight))
+
+    @app.command()
+    def tunnel(
+        host: str = typer.Option(...),
+        ssh_user: str = typer.Option("ubuntu", "--ssh-user"),
+        ssh_port: int = typer.Option(22, "--ssh-port"),
+        remote_port: int = typer.Option(11434, "--remote-port"),
+        local_port: int = typer.Option(11434, "--local-port"),
+        identity: str = typer.Option(None),
+        print_only: bool = typer.Option(False, "--print-only"),
+    ):
+        """SSH tunnel to the remote engine (localhost only)."""
+        _run(_cli.cmd_tunnel, SimpleNamespace(
+            host=host, ssh_user=ssh_user, ssh_port=ssh_port,
+            remote_port=remote_port, local_port=local_port,
+            identity=identity, print_only=print_only))
+
+    # -- lifecycle --------------------------------------------------------
+    def _lifecycle(cmd_name: str, yes: bool = False,
+                   config_dir: str = None):
+        _run(_cli.cmd_lifecycle, SimpleNamespace(
+            lifecycle_cmd=cmd_name, yes=yes, config_dir=config_dir))
+
+    @app.command()
+    def start(config_dir: str = typer.Option(None, "--config-dir")):
+        """Start the recorded instance."""
+        _lifecycle("start", config_dir=config_dir)
+
+    @app.command()
+    def stop(config_dir: str = typer.Option(None, "--config-dir")):
+        """Stop the recorded instance."""
+        _lifecycle("stop", config_dir=config_dir)
+
+    @app.command()
+    def delete(
+        yes: bool = typer.Option(False, "--yes"),
+        config_dir: str = typer.Option(None, "--config-dir"),
+    ):
+        """Delete the recorded instance (requires --yes)."""
+        _lifecycle("delete", yes=yes, config_dir=config_dir)
+
+    # -- models sub-app ---------------------------------------------------
+    models_app = typer.Typer(help="Model catalog, search, fit checks.")
+
+    def _models_ns(**kw):
+        base = dict(models_cmd=None, tag=None, query=None, model_id=None,
+                    gpu="custom", vram=24.0, ram=32.0, disk=100.0,
+                    quant=None, context=None)
+        base.update(kw)
+        return SimpleNamespace(**base)
+
+    @models_app.command("list")
+    def models_list(tag: str = typer.Option(None)):
+        """List catalog models (optionally filtered by tag)."""
+        _run(_cli.cmd_models, _models_ns(models_cmd="list", tag=tag))
+
+    @models_app.command("search")
+    def models_search(query: str):
+        """Search the catalog."""
+        _run(_cli.cmd_models, _models_ns(models_cmd="search", query=query))
+
+    @models_app.command("check")
+    def models_check(
+        model_id: str,
+        gpu: str = typer.Option("custom"),
+        vram: float = typer.Option(24.0),
+        ram: float = typer.Option(32.0),
+        disk: float = typer.Option(100.0),
+        quant: str = typer.Option(None),
+        context: int = typer.Option(None),
+    ):
+        """Will this model fit this machine?"""
+        _run(_cli.cmd_models, _models_ns(
+            models_cmd="check", model_id=model_id, gpu=gpu, vram=vram,
+            ram=ram, disk=disk, quant=quant, context=context))
+
+    @models_app.command("recommend")
+    def models_recommend(
+        gpu: str = typer.Option("custom"),
+        vram: float = typer.Option(24.0),
+        ram: float = typer.Option(32.0),
+        disk: float = typer.Option(100.0),
+        tag: str = typer.Option("coding"),
+    ):
+        """Recommend models that fit this machine."""
+        _run(_cli.cmd_models, _models_ns(
+            models_cmd="recommend", gpu=gpu, vram=vram, ram=ram,
+            disk=disk, tag=tag))
+
+    app.add_typer(models_app, name="models")
+
+    # -- agents sub-app ---------------------------------------------------
+    agents_app = typer.Typer(help="Coding-agent adapters.")
+
+    @agents_app.command("list")
+    def agents_list():
+        """List supported coding agents."""
+        _run(_cli.cmd_agents, SimpleNamespace(agents_cmd="list"))
+
+    @agents_app.command("configure")
+    def agents_configure(
+        agent: list[_AgentName] = typer.Argument(
+            ..., help="Agent(s) to configure: " + ",".join(AGENT_NAMES)),
+        base_url: str = typer.Option(None, "--base-url"),
+        model: str = typer.Option(None),
+        context: int = typer.Option(32768),
+        force: bool = typer.Option(False, "--force",
+                                   help="Also switch the agent's default model/provider."),
+        write_secret: bool = typer.Option(
+            False, "--write-secret",
+            help="Claude Code only: write token into settings.json (discouraged)."),
+        config_dir: str = typer.Option(None, "--config-dir"),
+    ):
+        """Configure agents for the saved/current endpoint."""
+        _run(_cli.cmd_agents, SimpleNamespace(
+            agents_cmd="configure", agent=[a.value for a in agent],
+            base_url=base_url, model=model, context=context, force=force,
+            write_secret=write_secret, config_dir=config_dir))
+
+    app.add_typer(agents_app, name="agents")
+
+    return app
+
+
+def main() -> None:
+    """Console entry point for `cloudforge`."""
+    _require_typer()
+    build_app()()
+
+
+if __name__ == "__main__":
+    main()

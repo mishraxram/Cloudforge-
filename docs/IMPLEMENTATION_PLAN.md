@@ -289,9 +289,13 @@ the `checking_endpoint` gate. No new probe code.
 | Exact offer identity preserved; quoted price/timestamp/provider/GPU/storage recorded; expired/changed quotes rejected; no silent substitution | `quoted_at` + `provenance` end-to-end; `QUOTE_TTL_SECONDS` check pre-create; Phase 1 revalidation; persisted in config/dashboard/plan |
 | Interrupted recovery, duplicate prevention, persistence across restarts, cleanup failures, unknown states, failed ≠ ready | Reuse-if-exists in `setup_flow` (`--new-instance` override); 9 tests in `tests/test_phase2_recovery.py` |
 
-- **Phase 3 — branded `cloudforge` CLI**: Typer-based `cloudforge` entry
-  point alongside `cloudai`; Rich surfaces reused; package/config paths
-  unchanged.
+- **Phase 3 — branded `cloudforge` CLI**: ✅ **IMPLEMENTED 2026-12-28**.
+  Typer app (`src/cloudai_launcher/cloudforge_cli.py`, entry point
+  `cloudforge`) delegates every command to the same `cmd_*` handlers the
+  argparse `cloudai` CLI uses — identical guards/output/exit codes,
+  package and config paths unchanged. Core stays stdlib-only (ADR-001):
+  Typer+Rich are the optional `cloudforge` extra; without it the command
+  prints the install hint and exits 2. Rich-formatted help via Typer.
 - **Phase 4 — existing-agent adapters + launch**: version-aware OpenCode
   adapter (V1 read/normalize, V2 write, reversible migration), Codex label
   audit fix, protocol gating per agent (Responses API for Codex, Anthropic
