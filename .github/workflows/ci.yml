@@ -9,53 +9,171 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: pytest (${{ matrix.os }} / py${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        include:
+          # Full Python support range on Linux.
+          - os: ubuntu-latest
+            python-version: "3.10"
+          - os: ubuntu-latest
+            python-version: "3.11"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: ubuntu-latest
+            python-version: "3.13"
+          - os: ubuntu-latest
+            python-version: "3.14"
+          # Representative boundary versions on Windows and macOS. Keeping
+          # macOS to two legs avoids the hosted-runner queue starvation that
+          # previously left four macOS legs waiting until cancellation.
+          - os: windows-latest
+            python-version: "3.10"
+          - os: windows-latest
+            python-version: "3.13"
+          - os: macos-15
+            python-version: "3.10"
+          - os: macos-15
+            python-version: "3.13"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
       - name: Install (dev extras)
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
-      - name: Run tests (fully offline; mocked cloud)
+      - name: Run tests (offline; mocked cloud + local SSH harness)
         run: python -m pytest tests -q
 
-  shell-syntax:
-    name: remote scripts parse as bash
+  quality:
+    name: lint, package & wheel smoke
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - name: bash -n on shipped + generated remote scripts
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install project + build tools
         run: |
-          bash -n examples/remote-setup.ollama.sh
-          bash -n examples/demo-generated/remote-setup.sh
-          python3 -m compileall -q src
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" build twine
+      - name: Lint (ruff)
+        run: python -m ruff check src tests scripts
+      - name: Syntax checks (Python, Bash, PowerShell)
+        run: |
+          python -m compileall -q src scripts tests
+          bash -n install.sh install.command scripts/setup_protection.sh \
+            examples/remote-setup.ollama.sh examples/demo-generated/remote-setup.sh
+          pwsh -NoProfile -Command '$errors = $null; [System.Management.Automation.Language.Parser]::ParseFile("install.ps1", [ref]$null, [ref]$errors) | Out-Null; if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }'
+      - name: Build sdist + wheel and validate metadata
+        run: |
+          python -m build
+          python -m twine check dist/*
+      - name: Install wheel with cloudforge extra in a clean venv
+        run: |
+          python -m venv "$RUNNER_TEMP/wheel-venv"
+          "$RUNNER_TEMP/wheel-venv/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/wheel-venv/bin/python" -m pip install "$(ls dist/*.whl)[cloudforge]"
+          "$RUNNER_TEMP/wheel-venv/bin/cloudforge" --version
+          "$RUNNER_TEMP/wheel-venv/bin/cloudai" --version
+          "$RUNNER_TEMP/wheel-venv/bin/cloudai" doctor >/dev/null
 
-  # Single required status check for branch protection on main
-  # (see docs in CONTRIBUTING.md#branch--merging-workflow and
-  # scripts/setup_protection.sh). Fails unless every test leg and the
-  # shell-syntax job succeeded.
+  installer-smoke:
+    name: installer smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Local install + piped remote-path install (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CLOUDFORGE_NO_MODIFY_PATH=1
+          export CLOUDFORGE_HOME="$RUNNER_TEMP/cf-local"
+          ./install.sh --core
+          "$CLOUDFORGE_HOME/venv/bin/cloudai" --version
+
+          git archive --format=tar.gz --prefix=cloudforge-src/ HEAD -o "$RUNNER_TEMP/cf-src.tar.gz"
+          export CLOUDFORGE_HOME="$RUNNER_TEMP/cf-remote"
+          export CLOUDFORGE_EXTRAS=""
+          export CLOUDFORGE_ARCHIVE_URL="file://$RUNNER_TEMP/cf-src.tar.gz"
+          bash < install.sh
+          "$CLOUDFORGE_HOME/venv/bin/cloudai" --version
+
+      - name: Local install + remote-path scriptblock install (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:CLOUDFORGE_NO_MODIFY_PATH = '1'
+          $env:CLOUDFORGE_HOME = "$env:RUNNER_TEMP\cf-local"
+          .\install.ps1 --core
+          if ($LASTEXITCODE -ne 0) { throw "local install.ps1 failed ($LASTEXITCODE)" }
+          & "$env:CLOUDFORGE_HOME\venv\Scripts\cloudai.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "installed cloudai failed ($LASTEXITCODE)" }
+
+          git archive --format=zip --prefix=cloudforge-src/ HEAD -o "$env:RUNNER_TEMP\cf-src.zip"
+          $job = Start-Job -ScriptBlock {
+            param($dir)
+            Set-Location $dir
+            python -m http.server 8765 --bind 127.0.0.1
+          } -ArgumentList $env:RUNNER_TEMP
+          try {
+            Start-Sleep -Seconds 2
+            $env:CLOUDFORGE_HOME = "$env:RUNNER_TEMP\cf-remote"
+            $env:CLOUDFORGE_ARCHIVE_URL = "http://127.0.0.1:8765/cf-src.zip"
+            # Execute the downloaded script text as a scriptblock, mirroring
+            # `irm ... | iex` (no local checkout path available).
+            $block = [scriptblock]::Create((Get-Content -Raw .\install.ps1))
+            & $block --core
+            if ($LASTEXITCODE -ne 0) { throw "remote-path install.ps1 failed ($LASTEXITCODE)" }
+            & "$env:CLOUDFORGE_HOME\venv\Scripts\cloudai.exe" --version
+            if ($LASTEXITCODE -ne 0) { throw "remote-installed cloudai failed ($LASTEXITCODE)" }
+          } finally {
+            Stop-Job $job -ErrorAction SilentlyContinue
+            Remove-Job $job -Force -ErrorAction SilentlyContinue
+          }
+
+  # Single required status check for branch protection on main.
+  # Fails unless every test leg and quality/install smoke job succeeded.
   all-green:
     name: all-green
-    needs: [test, shell-syntax]
+    needs: [test, quality, installer-smoke]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require every CI job to pass
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+          QUALITY_RESULT: ${{ needs.quality.result }}
+          INSTALLER_RESULT: ${{ needs.installer-smoke.result }}
         run: |
-          echo "test=${{ needs.test.result }} shell-syntax=${{ needs.shell-syntax.result }}"
-          if [ "${{ needs.test.result }}" != "success" ] || [ "${{ needs.shell-syntax.result }}" != "success" ]; then
-            echo "::error::CI gate failed — merging is blocked until tests and shell-syntax pass."
+          echo "test=$TEST_RESULT quality=$QUALITY_RESULT installer-smoke=$INSTALLER_RESULT"
+          if [ "$TEST_RESULT" != "success" ] || [ "$QUALITY_RESULT" != "success" ] || [ "$INSTALLER_RESULT" != "success" ]; then
+            echo "::error::CI gate failed — merging is blocked until tests, quality, and installer smoke jobs pass."
             exit 1
           fi
           echo "All CI jobs green."

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Troubleshooting & setup docs"
+    url: "https://github.com/mishraxram/Cloudforge-/blob/main/docs/TROUBLESHOOTING.md"
+    about: "Install, SSH, provider, and model-fit fixes with exact commands."
+  - name: "Report a security vulnerability (private)"
+    url: "https://github.com/mishraxram/Cloudforge-/security/advisories/new"
+    about: "Please report vulnerabilities privately, never in a public issue."

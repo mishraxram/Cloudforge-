@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 
 from .engines.base import InferenceEngine
-from .engines.lifecycle import list_engine_models, restart_engine, stop_engine
+from .engines.lifecycle import list_engine_models, restart_engine
 from .models_registry import ModelInfo
 from .remote import SimulatedRemote
 
@@ -118,7 +118,7 @@ def download_model(engine: InferenceEngine, model: ModelInfo, executor,
             "command_tail": result.tail(240),
             "detail": (f"download finished (remote progress last reported: "
                        f"{progress}%)" if result.ok and progress is not None else
-                       f"download finished on remote" if result.ok else
+                       "download finished on remote" if result.ok else
                        f"download failed rc={result.returncode}: {result.tail(300)}")}
 
 

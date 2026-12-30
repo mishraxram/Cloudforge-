@@ -3,8 +3,8 @@ import json
 from cloudai_launcher.agents.aider import AiderAgent
 from cloudai_launcher.agents.claude_code import ClaudeCodeAgent, anthropic_origin
 from cloudai_launcher.agents.codex import CodexAgent
-from cloudai_launcher.agents.opencode import OpenCodeAgent
 from cloudai_launcher.agents.continue_adapter import ContinueAgent
+from cloudai_launcher.agents.opencode import OpenCodeAgent
 
 BASE = "http://127.0.0.1:4000/v1"
 MODEL = "qwen3-coder:30b"
@@ -32,7 +32,7 @@ def test_opencode_merges_preserves_and_never_writes_secret(tmp_path):
     assert "options" not in block and "npm" not in block  # no V1 keys in our block
     assert "your-local-proxy" not in path.read_text()  # no literal secret
     assert data["model"] == "other/some-model"  # preserved without force
-    res2 = agent.configure(base_url=BASE, model_id=MODEL, force_model=True)
+    agent.configure(base_url=BASE, model_id=MODEL, force_model=True)
     assert json.loads(path.read_text())["model"] == f"astra-cloud/{MODEL}"
 
 
@@ -88,7 +88,7 @@ def test_claude_code_default_writes_nothing_and_strips_v1(tmp_path):
 
 def test_continue_snippet_mode_without_existing_config(tmp_path):
     path = tmp_path / ".continue" / "config.yaml"
-    res = ContinueAgent(config_path=path).configure(base_url=BASE, model_id=MODEL)
+    ContinueAgent(config_path=path).configure(base_url=BASE, model_id=MODEL)
     snippet = (tmp_path / ".continue" / "config.yaml.cloudai-snippet.yaml").read_text()
     assert "provider: openai" in snippet
     assert f"apiBase: {BASE}" in snippet

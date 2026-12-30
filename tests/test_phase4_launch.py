@@ -106,7 +106,7 @@ def test_opencode_v2_existing_config_preserved(tmp_path):
                                "settings": {"baseURL": "https://acme/v1"}}},
         "model": "acme/coder",
     }))
-    res = OpenCodeAgent(config_path=path).configure(base_url=BASE, model_id=MODEL)
+    OpenCodeAgent(config_path=path).configure(base_url=BASE, model_id=MODEL)
     data = json.loads(path.read_text())
     assert data["providers"]["acme"]["settings"]["baseURL"] == "https://acme/v1"
     assert data["model"] == "acme/coder"  # preserved without force

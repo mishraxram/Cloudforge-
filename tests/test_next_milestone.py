@@ -15,11 +15,14 @@ import pytest
 
 pytest.importorskip("typer", reason="typer extra not installed")
 
+from cloudai_launcher import (
+    __version__,  # noqa: E402
+    cloudforge_cli,  # noqa: E402
+)
 from cloudai_launcher import cli as cloudai_cli  # noqa: E402
-from cloudai_launcher import cloudforge_cli  # noqa: E402
-from cloudai_launcher.compatibility import MachineSpec, check as compat_check  # noqa: E402
-from cloudai_launcher.models_registry import (get_model,  # noqa: E402
-                                              inspect_huggingface)
+from cloudai_launcher.compatibility import MachineSpec  # noqa: E402
+from cloudai_launcher.compatibility import check as compat_check
+from cloudai_launcher.models_registry import get_model, inspect_huggingface  # noqa: E402
 from cloudai_launcher.providers import PROVIDER_NAMES, get_provider  # noqa: E402
 from cloudai_launcher.providers.base import PROVIDER_CAPABILITIES  # noqa: E402
 
@@ -190,11 +193,11 @@ def test_bare_cloudforge_tty_runs_doctor_then_wizard(capsys, monkeypatch):
 
 def test_version_subcommand_both_clis(capsys):
     assert cloudai_cli.main(["version"]) == 0
-    assert "0.3.0" in capsys.readouterr().out
+    assert __version__ in capsys.readouterr().out
 
     result = _runner().invoke(cloudforge_cli.build_app(), ["version"])
     assert result.exit_code == 0, _out(result)
-    assert "0.3.0" in _out(result)
+    assert __version__ in _out(result)
 
 
 def test_typer_models_inspect_and_labels():

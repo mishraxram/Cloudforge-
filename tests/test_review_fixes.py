@@ -20,14 +20,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from cloudai_launcher import cost
-from cloudai_launcher.config import load_config, save_config, AppConfig
+from cloudai_launcher.config import load_config, save_config
 from cloudai_launcher.errors import BudgetExceeded, ProviderError
+from cloudai_launcher.mock_server import serve as serve_mock
 from cloudai_launcher.providers.base import InstanceSpec, finite_price_or_zero
 from cloudai_launcher.providers.mock import MockProvider
 from cloudai_launcher.providers.runpod import RunPodProvider
 from cloudai_launcher.proxy import serve_proxy
 from cloudai_launcher.setup_flow import SetupRequest, run_setup
-from cloudai_launcher.mock_server import serve as serve_mock
 
 GPU_ID = "NVIDIA GeForce RTX 4090"  # spaces: must be URL-encoded in paths
 MODEL = "qwen2.5-coder-7b-q4_k_m"

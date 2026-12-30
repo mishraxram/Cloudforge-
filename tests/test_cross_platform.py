@@ -18,7 +18,7 @@ from cloudai_launcher.agents.base import env_snippet
 from cloudai_launcher.config import AppConfig, load_config, save_config
 from cloudai_launcher.credentials import default_config_dir
 from cloudai_launcher.mock_workflow import _write_fake_agent
-from cloudai_launcher.remote import SSHExecutor, SimulatedRemote
+from cloudai_launcher.remote import SimulatedRemote, SSHExecutor
 from cloudai_launcher.tunnel import build_tunnel_command
 
 REPO = Path(__file__).resolve().parents[1]

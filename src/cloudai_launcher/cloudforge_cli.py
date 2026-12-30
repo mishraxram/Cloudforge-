@@ -26,7 +26,6 @@ except ImportError:  # pragma: no cover - exercised via monkeypatch in tests
 from . import __version__
 from .agents import AGENT_NAMES
 from .errors import CloudAILaunchError
-from .providers import PROVIDER_NAMES
 
 INSTALL_HINT = (
     "The `cloudforge` command needs the optional Typer extra:\n"
@@ -435,10 +434,10 @@ def build_app():
             ssh_cmd="trust", host=host, ssh_port=ssh_port,
             fingerprint=fingerprint, known_hosts_file=known_hosts_file))
 
-    @ssh_app.command()
-    def status(host: str = typer.Option(...),
-               ssh_port: int = typer.Option(22, "--ssh-port"),
-               known_hosts_file: str = typer.Option(None, "--known-hosts-file")):
+    @ssh_app.command("status")
+    def ssh_status(host: str = typer.Option(...),
+                   ssh_port: int = typer.Option(22, "--ssh-port"),
+                   known_hosts_file: str = typer.Option(None, "--known-hosts-file")):
         """Trust status: verified / pinned-unverified / unknown."""
         _run(_cli.cmd_ssh, SimpleNamespace(
             ssh_cmd="status", host=host, ssh_port=ssh_port,

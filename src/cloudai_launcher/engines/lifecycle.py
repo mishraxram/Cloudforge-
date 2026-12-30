@@ -14,7 +14,7 @@ lifecycle is simulated locally and labelled `simulated: True`.
 from __future__ import annotations
 
 from ..models_registry import ModelInfo
-from ..remote import RemoteExecutor, RemoteResult, SimulatedRemote
+from ..remote import RemoteResult, SimulatedRemote
 from .base import InferenceEngine
 
 
@@ -103,7 +103,7 @@ def stop_engine(engine: InferenceEngine, executor, timeout: float = 120.0) -> di
     return {"engine": engine.name, "ok": result.ok,
             "simulated": _is_simulated(executor),
             "commands": [_evidence(result)],
-            "detail": (f"stop command accepted" if result.ok
+            "detail": ("stop command accepted" if result.ok
                        else f"stop failed rc={result.returncode}: {result.tail(200)}")}
 
 
@@ -118,7 +118,7 @@ def restart_engine(engine: InferenceEngine, model: ModelInfo, executor,
     return {"engine": engine.name, "ok": result.ok,
             "simulated": _is_simulated(executor),
             "commands": [_evidence(result)],
-            "detail": (f"restart command accepted" if result.ok
+            "detail": ("restart command accepted" if result.ok
                        else f"restart failed rc={result.returncode}: {result.tail(240)}")}
 
 

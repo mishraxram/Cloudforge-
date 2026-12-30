@@ -6,8 +6,68 @@ All notable changes are documented here. Format follows
 
 ## [Unreleased]
 
+_No unreleased changes yet._
+
+## [0.4.0] — 2026-12-30
+
 ### Added
-- **M0 milestone (2026-12-28): Suite green.** Fixed SSH harness keyscan parsing (P2-1) so all 23 real-SSH tests run on OpenSSH 10.x instead of silently skipping; declared `click` in packaging extras so the bare non-TTY `cloudforge` help path works under typer 0.30 (P1-1 regression covered).
+- **One-command installers for every desktop OS** (`install.sh`, `install.ps1`,
+  `install.command` → shared `scripts/bootstrap.py`): local-checkout and
+  remote (`curl … | bash`, `irm … | iex`) modes, isolated venv under the
+  per-user data dir (`CLOUDFORGE_HOME` overrides), upgrade-in-place, guarded
+  PATH block / user-PATH update (`--no-path`, `CLOUDFORGE_NO_MODIFY_PATH=1`),
+  `--core` zero-dependency fallback, and CLI argument forwarding
+  (`install.sh doctor`, `--version`). Piped mode supports `CLOUDFORGE_REPO`,
+  `CLOUDFORGE_REF`, and `CLOUDFORGE_ARCHIVE_URL` for pinned/mirrored installs.
+- `tests/test_installer.py` (offline bootstrap/argument/fallback/PATH/link
+  tests) and `tests/test_packaging.py` (version, empty core deps, entry points,
+  SPDX metadata).
+- CI quality job: Ruff lint, Python/Bash/PowerShell syntax checks, sdist +
+  wheel build, `twine check`, clean-venv wheel smoke with the `cloudforge`
+  extra, both CLIs and `doctor`. CI installer-smoke job runs real local and
+  piped/scriptblock installs on Ubuntu, Windows and macOS.
+- Release workflow hardening: tag ↔ `pyproject.toml` version check, wheel
+  smoke test, `SHA256SUMS`, GitHub Release assets. PyPI publishing remains
+  unwired (no trusted-publishing credentials yet).
+- Launch assets: `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1),
+  `SUPPORT.md`, `CITATION.cff`, `.gitattributes`, issue-template config, and
+  `docs/DEEP_RESEARCH_LAUNCH_2026-12-30.md` (OSS benchmarks, competitor
+  analysis, gap register, launch playbook).
+- `ruff` configuration (`E4,E7,E9,F,I`, target py310), `pytest-cov`/`ruff`/
+  `build` in `dev` extras, and Python 3.14 coverage in CI and package
+  classifiers.
+
+### Changed
+- Package version `0.4.0`; PEP 639 metadata (`license = "MIT"`,
+  `license-files = ["LICENSE"]`, setuptools ≥ 77), project URLs, keywords, and
+  Python 3.10–3.14 classifiers.
+- `README.md` rewritten around dated, verified-vs-pending status: accurate test
+  count and install commands, honest PyPI/PyPI-pending wording, corrected
+  agent labels, mock demo, real-cloud pilot path, protocol matrix and docs
+  index.
+- CI matrix rebuilt: Ubuntu 3.10–3.14, Windows 3.10/3.13, `macos-15`
+  3.10/3.13 (two macOS legs instead of four), `fail-fast: false`, per-job
+  `timeout-minutes`; actions pinned to verified full commit SHAs; `all-green`
+  now aggregates tests, quality and installer smoke.
+- `CONTRIBUTING.md` gate description updated; `IMPLEMENTATION_STATUS.md` and
+  `docs/REQUIREMENT_TRACEABILITY.md` refreshed for the verified 0.4.0 state.
+- Code-quality cleanup (Ruff baseline): import ordering/unused imports across
+  `src/`, `tests/` and `scripts/`; semicolon-joined statements removed in
+  `cli.py`; dead locals removed; Typer `ssh status` callback renamed
+  `ssh_status` (command name unchanged) to remove an F811 collision; version
+  tests now assert `cloudai_launcher.__version__`.
+
+### Fixed
+- `install.ps1` argument splatting and native-command error preference
+  handling; local-checkout detection; piped/scriptblock mode no longer closes
+  the caller's PowerShell host.
+- Installer fallback now probes `import typer, rich` instead of trusting
+  entry-point file existence, so a failed extras install recommends and
+  launches `cloudai` rather than a broken branded command.
+- Stale `0.3.0` version assertions in tests.
+
+### Added (pre-0.4.0 unreleased work included in this release)
+- **M0 milestone (2026-12-28): Suite green.** Fixed SSH harness keyscan parsing (P2-1) so all 23 real-SSH tests run on OpenSSH 10.x instead of silently skipping; replaced the direct `click` import with Typer-native help rendering so the bare non-TTY `cloudforge` help path works under typer 0.30 (P1-1 regression covered; no `click` dependency needed).
 - **M1 milestone (2026-12-28): Injection-safe remote surface.** Model ids validated against a strict grammar before any remote command is built (`InvalidModelId`); remote destination paths validated with `_safe_remote_path` (`UnsafeRemoteInput`) — shell metacharacters rejected outright so `~` expansion keeps working; keyring backend failures now surface loudly instead of silently falling back to plaintext storage (P2-3); `examples/demo-opencode.json` updated to the V2 schema the adapter writes (P2-4). Full suite: **296 passed, 0 failed**.
 - Senior engineering audit (2026-12-28): `docs/SENIOR_ENGINEERING_AUDIT.md`,
   `docs/IMPLEMENTATION_ROADMAP.md`, `docs/REQUIREMENT_TRACEABILITY.md`.

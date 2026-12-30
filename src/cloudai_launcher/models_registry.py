@@ -20,7 +20,7 @@ import json
 import re
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from .errors import InvalidModelId
 

@@ -25,7 +25,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .base import PROVIDER_ID, ENV_VAR, AgentResult, CodingAgent, backup, env_snippet
+from .base import ENV_VAR, PROVIDER_ID, AgentResult, CodingAgent, backup, env_snippet
 
 
 class CodexAgent(CodingAgent):

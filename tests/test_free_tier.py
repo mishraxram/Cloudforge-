@@ -14,9 +14,17 @@ import pytest
 from cloudai_launcher.engines.adapters import engines_supporting
 from cloudai_launcher.errors import ProviderError
 from cloudai_launcher.free_tier import (
-    EXCLUDED_OPTIONS, FREE, FREE_WITH_LIMITS, PAID, PROVIDER_FREE_TIERS,
-    SHARED_INFERENCE_OPTIONS, TRIAL_CREDIT, assert_free_only, category_label,
-    free_tier_for, recommend_models_for_limited_machine,
+    EXCLUDED_OPTIONS,
+    FREE,
+    FREE_WITH_LIMITS,
+    PAID,
+    PROVIDER_FREE_TIERS,
+    SHARED_INFERENCE_OPTIONS,
+    TRIAL_CREDIT,
+    assert_free_only,
+    category_label,
+    free_tier_for,
+    recommend_models_for_limited_machine,
 )
 from cloudai_launcher.providers import PROVIDER_NAMES, get_provider
 from cloudai_launcher.remote import SSHExecutor

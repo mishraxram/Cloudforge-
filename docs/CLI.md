@@ -12,14 +12,31 @@ shared — switching commands never migrates or loses your setup.
 
 ## Install
 
+The recommended path is the one-command installer — it creates an isolated
+venv and installs the `cloudforge` extra (Typer/Rich), falling back to the
+zero-dependency core if the extras cannot be fetched. The package is **not yet
+published on PyPI**, so use the installer or install from a clone:
+
 ```bash
-pipx install .                          # cloudai + cloudforge (core)
-pipx install ".[cloudforge]"            # + Typer/Rich branded CLI & wizard TUI
+# From a clone (Linux/macOS; on Windows use .\install.ps1)
+./install.sh                            # installs cloudforge + cloudai, upgrades in place
+./install.sh --core                     # zero-dependency cloudai only
+./install.sh doctor                     # install, then run a command
+CLOUDFORGE_HOME=~/cf ./install.sh       # custom data dir (default: per-user app data)
+./install.sh --no-path                  # don't edit shell startup files / user PATH
+```
+
+Manual install from a clone (no PyPI publication):
+
+```bash
+pipx install ".[cloudforge]"            # branded cloudforge + wizard TUI + cloudai
 pipx install ".[tui]"                   # + Rich wizard only
+pipx install .                          # core cloudai (stdlib-only)
 ```
 
 Without the `cloudforge` extra, the `cloudforge` command prints the install
 hint and exits `2`; `cloudai` keeps working (the core is stdlib-only, ADR-001).
+The installer detects this and recommends `cloudai` automatically.
 
 ## Bare invocation
 

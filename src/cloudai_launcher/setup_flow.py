@@ -18,10 +18,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .agents import get_agent
-from .compatibility import MachineSpec, check as compat_check
+from .compatibility import MachineSpec
+from .compatibility import check as compat_check
 from .config import AppConfig, load_config, save_config
 from .cost import estimate as cost_estimate
-from .credentials import default_config_dir, get_secret
+from .credentials import default_config_dir
 from .engines.adapters import get_engine, recommend_engine
 from .errors import CompatibilityError
 from .health import probe_anthropic_messages, probe_responses
@@ -136,8 +137,7 @@ def _run_remote_lifecycle(req: SetupRequest, engine, model, result: SetupResult)
     dependents must not run). Every stage records verified evidence;
     simulated runs are labelled in both steps and plan.
     """
-    from .engines.lifecycle import (engine_health, install_engine,
-                                    start_engine)
+    from .engines.lifecycle import engine_health, install_engine, start_engine
     from .model_service import download_model, validate_resources, verify_model
     from .remote import SimulatedRemote
 

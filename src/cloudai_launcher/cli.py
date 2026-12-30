@@ -16,29 +16,44 @@ from pathlib import Path
 
 from . import __version__
 from .agents import AGENT_NAMES, get_agent
-from .compatibility import MachineSpec, check as compat_check, recommend
+from .compatibility import MachineSpec, recommend
+from .compatibility import check as compat_check
 from .config import load_config, save_config
 from .cost import estimate as cost_estimate
 from .credentials import default_config_dir, get_inference_token, get_secret
 from .doctor import run_doctor
 from .engines.adapters import ENGINES, get_engine
 from .errors import CloudAILaunchError
+from .free_tier import (
+    EXCLUDED_OPTIONS,
+    SHARED_INFERENCE_OPTIONS,
+    category_label,
+    free_tier_for,
+    recommend_models_for_limited_machine,
+)
 from .health import probe_anthropic_messages, probe_responses, test_endpoint
 from .mock_server import serve as serve_mock_server
-from .models_registry import (get_model, inspect_huggingface, list_models,
-                              resolve_custom, search_huggingface)
+from .models_registry import (
+    get_model,
+    inspect_huggingface,
+    list_models,
+    resolve_custom,
+    search_huggingface,
+)
 from .providers import PROVIDER_NAMES, get_provider
-from .providers.base import InstanceSpec
 from .proxy import serve_proxy
-from .remote import SSHExecutor, SimulatedRemote
+from .remote import SimulatedRemote, SSHExecutor
 from .remote_bootstrap import generate_remote_setup
 from .setup_flow import SetupRequest, run_setup
-from .free_tier import (EXCLUDED_OPTIONS, SHARED_INFERENCE_OPTIONS,
-                        category_label, free_tier_for,
-                        recommend_models_for_limited_machine)
-from .tunnel import (TunnelsError, build_tunnel_command, default_pin_path,
-                     host_trust_status, is_host_verified,
-                     scan_and_fingerprint, trust_host)
+from .tunnel import (
+    TunnelsError,
+    build_tunnel_command,
+    default_pin_path,
+    host_trust_status,
+    is_host_verified,
+    scan_and_fingerprint,
+    trust_host,
+)
 
 
 def _fmt_steps(result) -> str:
@@ -88,13 +103,13 @@ def cmd_providers(args) -> int:
             for extra in extras:
                 print(f"         {extra}")
             if rec.payment_method_required:
-                print(f"         payment:   SIGNUP requires payment-method "
-                      f"verification (temporary authorization may occur). "
-                      f"New accounts NOT recommended under the "
-                      f"zero-payment-method policy; existing tenancy only, "
-                      f"after confirming no paid resources / no billing "
-                      f"exposure. CloudForge never creates or upgrades "
-                      f"accounts.")
+                print("         payment:   SIGNUP requires payment-method "
+                      "verification (temporary authorization may occur). "
+                      "New accounts NOT recommended under the "
+                      "zero-payment-method policy; existing tenancy only, "
+                      "after confirming no paid resources / no billing "
+                      "exposure. CloudForge never creates or upgrades "
+                      "accounts.")
                 if rec.resource_limits:
                     print(f"         limits:    {rec.resource_limits}")
                 if rec.eligibility_verified_at:
@@ -258,11 +273,17 @@ def _resolve_engine(args, model) -> str:
 
 
 def cmd_engine(args) -> int:
-    from .engines.lifecycle import (diagnose_engine, engine_health,
-                                    engine_logs, engine_version,
-                                    install_engine, list_engine_models,
-                                    restart_engine, start_engine,
-                                    stop_engine)
+    from .engines.lifecycle import (
+        diagnose_engine,
+        engine_health,
+        engine_logs,
+        engine_version,
+        install_engine,
+        list_engine_models,
+        restart_engine,
+        start_engine,
+        stop_engine,
+    )
     config_dir = Path(args.config_dir) if getattr(args, "config_dir", None) \
         else default_config_dir()
     executor = _executor_from_args(args, config_dir)
@@ -342,9 +363,14 @@ def cmd_engine(args) -> int:
 
 
 def cmd_remote_model(args) -> int:
-    from .model_service import (default_dest, download_model,
-                                inspect_remote_model, reload_model,
-                                remove_model, validate_resources, verify_model)
+    from .model_service import (
+        download_model,
+        inspect_remote_model,
+        reload_model,
+        remove_model,
+        validate_resources,
+        verify_model,
+    )
     config_dir = Path(args.config_dir) if getattr(args, "config_dir", None) \
         else default_config_dir()
     executor = _executor_from_args(args, config_dir)
@@ -805,7 +831,6 @@ def cmd_storage(args) -> int:
     faking a volume. Delete is destructive and requires --yes; deleting
     compute never deletes volumes (and vice versa).
     """
-    from .providers.base import STORAGE_PURPOSES
 
     cfg = load_config(_cfg_dir(args))
     provider_name = getattr(args, "provider", None) or cfg.provider or "mock"
@@ -1207,15 +1232,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("instances", help="recorded instances (current + preserved previous)")
     isub = sp.add_subparsers(dest="instances_cmd", required=True)
-    _x = isub.add_parser("list"); add_common(_x)
+    _x = isub.add_parser("list")
+    add_common(_x)
     _x = isub.add_parser("show")
-    _x.add_argument("instance_id"); add_common(_x)
+    _x.add_argument("instance_id")
+    add_common(_x)
     sp.set_defaults(func=cmd_instances)
 
     sp = sub.add_parser("storage", help="persistent volumes (provider capability-gated)")
     ssub = sp.add_subparsers(dest="storage_cmd", required=True)
     _x = ssub.add_parser("list")
-    _x.add_argument("--provider", default=None); add_common(_x)
+    _x.add_argument("--provider", default=None)
+    add_common(_x)
     _x = ssub.add_parser("create")
     _x.add_argument("--provider", default=None)
     _x.add_argument("--size-gb", type=float, required=True)
@@ -1235,19 +1263,24 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("connect", help="saved endpoint status / fresh probe")
     csub = sp.add_subparsers(dest="connect_cmd", required=True)
-    _x = csub.add_parser("status"); add_common(_x)
-    _x = csub.add_parser("test"); add_common(_x)
+    _x = csub.add_parser("status")
+    add_common(_x)
+    _x = csub.add_parser("test")
+    add_common(_x)
     sp.set_defaults(func=cmd_connect)
 
     sp = sub.add_parser("costs", help="recorded-cost estimate / provider usage")
     ksub = sp.add_subparsers(dest="costs_cmd", required=True)
-    _x = ksub.add_parser("estimate"); add_common(_x)
-    _x = ksub.add_parser("usage"); add_common(_x)
+    _x = ksub.add_parser("estimate")
+    add_common(_x)
+    _x = ksub.add_parser("usage")
+    add_common(_x)
     sp.set_defaults(func=cmd_costs)
 
     sp = sub.add_parser("config", help="saved config (secrets redacted)")
     ksub = sp.add_subparsers(dest="config_cmd", required=True)
-    _x = ksub.add_parser("show"); add_common(_x)
+    _x = ksub.add_parser("show")
+    add_common(_x)
     sp.set_defaults(func=cmd_config_show)
 
     sp = sub.add_parser("logs", help="saved setup steps (redacted)")
@@ -1272,9 +1305,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("engine", help="remote engine lifecycle (install/start/health/...)")
     esub = sp.add_subparsers(dest="engine_cmd", required=True)
     for _verb in ("install", "start", "restart"):
-        _x = esub.add_parser(_verb); _add_remote_opts(_x)
+        _x = esub.add_parser(_verb)
+        _add_remote_opts(_x)
     for _verb in ("stop", "health", "version", "models", "diagnose"):
-        _x = esub.add_parser(_verb); _add_remote_opts(_x, with_model=False)
+        _x = esub.add_parser(_verb)
+        _add_remote_opts(_x, with_model=False)
         _x.add_argument("--model", default=None)
     _x = esub.add_parser("logs")
     _add_remote_opts(_x, with_model=False)

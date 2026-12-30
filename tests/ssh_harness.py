@@ -17,7 +17,6 @@ is the local mock server -- inference is simulated; no real model runs.
 from __future__ import annotations
 
 import getpass
-import json
 import os
 import shutil
 import socket
