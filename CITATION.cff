@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use CloudForge in research, teaching, or published work, please cite it as below."
+title: "CloudForge (CloudAI Launcher)"
+type: software
+version: 0.4.0
+date-released: 2026-12-30
+license: MIT
+url: "https://github.com/mishraxram/Cloudforge-"
+repository-code: "https://github.com/mishraxram/Cloudforge-"
+abstract: >-
+  Cross-platform CLI and interactive wizard for provisioning open-weight
+  coding models on cloud GPUs and securely connecting local coding agents
+  over an SSH tunnel or authenticated localhost proxy.
+keywords:
+  - ai-agents
+  - cloud-gpu
+  - coding-agents
+  - llm
+  - ollama
+  - runpod
+  - self-hosted-ai
+  - vast-ai
+  - vllm
+authors:
+  - name: "RAMESHVAR MISHRA"
+    alias: "mishraxram"

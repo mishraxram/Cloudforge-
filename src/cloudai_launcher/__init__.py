@@ -5,5 +5,5 @@ talk to the remote model over a secure, authenticated endpoint. Large models
 are never downloaded to the user's personal computer by this tool.
 """
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 __all__ = ["__version__"]

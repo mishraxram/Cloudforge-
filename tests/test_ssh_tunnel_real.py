@@ -24,13 +24,13 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+from ssh_harness import available, free_port, sshd_env  # noqa: F401
 
 from cloudai_launcher import health
 from cloudai_launcher.config import AppConfig, save_config
 from cloudai_launcher.launcher import launch_agent
 from cloudai_launcher.mock_server import serve as serve_mock
 from cloudai_launcher.tunnel import build_tunnel_command
-from ssh_harness import available, free_port, sshd_env  # noqa: F401
 
 _OK, _REASON = available()
 pytestmark = pytest.mark.skipif(not _OK, reason=f"real-SSH harness unavailable: {_REASON}")

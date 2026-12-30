@@ -22,10 +22,19 @@ import urllib.request
 
 from ..credentials import get_secret
 from ..errors import NotAuthenticated, ProviderError
-from .base import (PROVENANCE_ESTIMATED, PROVENANCE_PROVIDER,
-                   PROVENANCE_UNKNOWN, CloudProvider, Instance, InstanceSpec,
-                   Offer, ProviderInfo, StorageVolume,
-                   call_with_bounded_retries, finite_price_or_zero)
+from .base import (
+    PROVENANCE_ESTIMATED,
+    PROVENANCE_PROVIDER,
+    PROVENANCE_UNKNOWN,
+    CloudProvider,
+    Instance,
+    InstanceSpec,
+    Offer,
+    ProviderInfo,
+    StorageVolume,
+    call_with_bounded_retries,
+    finite_price_or_zero,
+)
 
 API_BASE = "https://console.vast.ai/api/v0"
 DEFAULT_IMAGE = "vastai/base-image:@vastai-automatic-tag"

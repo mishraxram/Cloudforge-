@@ -157,7 +157,6 @@ def serving_report(base_url: str, model: str, api_key: str | None = None,
     core = test_endpoint(base_url, model, api_key, tool_probe=tool_probe,
                          timeout=timeout)
     by_name = {c["name"]: c for c in core["checks"]}
-    secrets = [api_key] if api_key else []
     protocols = {
         "responses": probe_responses(base_url, model, api_key, timeout=timeout),
         "anthropic_messages": probe_anthropic_messages(

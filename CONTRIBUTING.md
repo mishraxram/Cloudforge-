@@ -3,7 +3,7 @@
 Thanks for helping make remote-GPU coding agents accessible. This project is
 **Python ≥ 3.10, standard-library only at runtime** — that constraint is
 deliberate (see `docs/ADR-001-python-stdlib-cli.md`). Optional extras exist
-(PyYAML, keyring) but core code must not hard-depend on them.
+(PyYAML, keyring, Rich, Typer) but core code must not hard-depend on them.
 
 ## Dev setup
 
@@ -13,7 +13,12 @@ cd Cloudforge-
 python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 python3 -m pytest tests -q                            # must be green before you PR
+python3 -m ruff check src tests scripts               # lint baseline
 ```
+
+Installer logic lives in `scripts/bootstrap.py`; test it with
+`python3 -m pytest tests/test_installer.py -q`, and avoid network calls in new
+tests.
 
 ## Ground rules (these are enforced by tests)
 
@@ -50,7 +55,8 @@ Match the style of neighbouring adapters; every new adapter needs a test.
 
 `main` is **protected**: nobody pushes to it directly. Code lands there only
 through a **pull request whose CI is green** (the `all-green` gate job must
-pass — it requires every test-matrix leg plus the shell-syntax job).
+pass — it requires every test-matrix leg, the quality job (lint, syntax,
+build, Twine, wheel smoke) and the installer-smoke job).
 
 ```text
 feature/fix branches ──PR──▶ development ──release PR──▶ main (protected)

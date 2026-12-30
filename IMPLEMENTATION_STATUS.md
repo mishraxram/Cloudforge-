@@ -2,14 +2,42 @@
 
 **Project:** CloudForge / CloudAI Launcher (implements
 `docs/spec/CLOUD_AI_INFRA_GPT6_ASTRA_MASTER_PROMPT.md`)
-**Last updated:** 2026-12-28 (Asia/Kolkata) · **Version:** 0.3.0
-**Environment used:** Python 3.11, Linux x86_64 sandbox. No cloud credentials,
-no GPU, no paid budget were provided — per spec, development proceeded in
-research + local/mocked mode. **No real cloud resource was created, no real
-model was downloaded, and no real coding-agent install was modified.**
+**Last updated:** 2026-12-30 (Asia/Kolkata) · **Version:** 0.4.0
+**Environment used:** Python 3.12.16 and 3.14.10 on Linux x86_64, plus CI
+matrix configuration for Ubuntu, Windows and macOS. No cloud credentials, no
+GPU and no paid budget were provided — development proceeded in research +
+local/mocked mode. **No real cloud resource was created, no real model was
+downloaded, and no real coding-agent install was modified.**
 (One sandbox-local exception: verifying `agents configure` merged into the
 sandbox's own throwaway `~/.config/opencode/opencode.json` with a backup —
 exactly what the command is designed to do.)
+
+## 0.4.0 launch-readiness pass (2026-12-30)
+
+Public launch hardening without changing product scope. Research and gap
+analysis: `docs/DEEP_RESEARCH_LAUNCH_2026-12-30.md`.
+
+| Check (executed 2026-12-30) | Result |
+|---|---|
+| `python -m pytest tests -q` (Python 3.12.16, Linux, OpenSSH available) | **313 passed**, 0 failed, 0 skipped (~64 s) |
+| `python -m pytest tests -q` (fresh Python 3.14.10 venv) | **313 passed**, 0 failed |
+| `ruff check src tests scripts` | All checks passed |
+| `python -m build` | sdist + wheel `0.4.0` built |
+| `twine check dist/*` | PASSED for wheel and sdist |
+| Clean-venv wheel install with `[cloudforge]` | `cloudforge --version` / `cloudai --version` → 0.4.0; `cloudai doctor` exit 0 |
+| Local `./install.sh --version` (temp `HOME`/`CLOUDFORGE_HOME`, extras) | venv created, `[cloudforge]` installed, `~/.local/bin` links created, `cloudforge 0.4.0` printed; `cloudforge doctor` exit 0 |
+| Piped install (`bash < install.sh` via `CLOUDFORGE_ARCHIVE_URL=file://…`) | core fallback path verified locally; extras path runs in CI installer-smoke on Ubuntu/Windows/macOS |
+| CI / Release workflows | Rebuilt: 9 test legs (Ubuntu 3.10–3.14, Windows 3.10/3.13, macOS 15 3.10/3.13), quality job (lint/syntax/build/twine/wheel smoke), installer-smoke job, `all-green`; release verifies tag↔version, smoke-tests wheel, publishes `SHA256SUMS`. First GitHub run is pending push of this branch; record the run URL here when the release PR opens. |
+| Installer / packaging / metadata unit tests | `tests/test_installer.py`, `tests/test_packaging.py` added |
+
+**Not verified (unchanged):** real RunPod/Vast.ai provisioning, a real remote
+GPU session, real agent sessions against a remote model, Windows/macOS
+*execution* of the live remote flow (CI runs unit/integration tests and
+installer smoke on those OSes). Repository metadata settings (description,
+topics, homepage, Discussions, social preview, security features) still need
+maintainer UI action — see §6 of the launch research.
+
+---
 
 ## Senior engineering audit (2026-12-28, independent)
 

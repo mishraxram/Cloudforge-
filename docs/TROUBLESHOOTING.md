@@ -1,5 +1,40 @@
 # Troubleshooting
 
+## Installer: “Python 3.10 or newer is required” / venv creation failed
+
+- **Windows:** `winget install Python.Python.3.13`, open a new terminal, re-run
+  `irm https://raw.githubusercontent.com/mishraxram/Cloudforge-/main/install.ps1 | iex`.
+- **macOS:** `brew install python` (or install from python.org), then re-run
+  the installer.
+- **Debian/Ubuntu:** `sudo apt update && sudo apt install -y python3 python3-venv`
+  then re-run. The `python3-venv` package is required for `python3 -m venv`.
+- If `pip` cannot reach PyPI (proxy/offline), the installer says so; from a
+  clone you can pre-download wheels and run `pip install --no-build-isolation .`
+  inside the venv at `~/.local/share/cloudai-launcher/venv` (macOS:
+  `~/Library/Application Support/cloudai-launcher/venv`, Windows:
+  `%LOCALAPPDATA%\cloudai-launcher\venv`).
+
+## Installer: `cloudforge: command not found` after install
+
+Open a new terminal (the installer edits `~/.bashrc`/`~/.zshrc`/fish config or
+the Windows user `Path`; `--no-path`/`CLOUDFORGE_NO_MODIFY_PATH=1` skips that).
+For the current shell on Linux/macOS: `export PATH="$HOME/.local/bin:$PATH"`.
+On Windows run `cloudforge` from a new terminal, or call
+`%LOCALAPPDATA%\cloudai-launcher\venv\Scripts\cloudforge.exe` directly.
+If `~/.local/bin/cloudforge` already existed as an unrelated file, the
+installer leaves it untouched and prints a warning — remove or rename it and
+re-run.
+
+## Installer: UI extras failed, only `cloudai` is available
+
+The installer probes `import typer, rich` after installing and falls back to
+the zero-dependency core if PyPI extras could not be fetched. `cloudai` has
+every command (argparse UI). Re-run `./install.sh` (or
+`CLOUDFORGE_ARCHIVE_URL=… bash`) once network access is fixed to add
+`cloudforge`. On PowerShell, if script execution is blocked when running a
+cloned `.\install.ps1`, use `powershell -ExecutionPolicy Bypass -File .\install.ps1`
+or the `irm … | iex` form.
+
 ## “404 model not found” / `/v1/v1/...` in errors
 
 You set the wrong base URL shape for that client:

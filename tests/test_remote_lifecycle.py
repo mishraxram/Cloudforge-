@@ -17,22 +17,28 @@ import pytest
 
 from cloudai_launcher import health
 from cloudai_launcher.cli import main as cli_main
-from cloudai_launcher.config import load_config
 from cloudai_launcher.engines.adapters import ENGINES, get_engine
-from cloudai_launcher.engines.lifecycle import (diagnose_engine,
-                                                engine_health, engine_logs,
-                                                engine_version,
-                                                install_engine,
-                                                list_engine_models,
-                                                restart_engine, start_engine,
-                                                stop_engine)
-from cloudai_launcher.model_service import (download_model,
-                                            inspect_remote_model,
-                                            reload_model, remove_model,
-                                            validate_resources, verify_model)
+from cloudai_launcher.engines.lifecycle import (
+    diagnose_engine,
+    engine_health,
+    engine_logs,
+    engine_version,
+    install_engine,
+    list_engine_models,
+    restart_engine,
+    start_engine,
+    stop_engine,
+)
+from cloudai_launcher.model_service import (
+    download_model,
+    inspect_remote_model,
+    reload_model,
+    remove_model,
+    validate_resources,
+    verify_model,
+)
 from cloudai_launcher.models_registry import get_model
-from cloudai_launcher.remote import (SSHExecutor, SimulatedRemote,
-                                     simulated_sha256)
+from cloudai_launcher.remote import SimulatedRemote, SSHExecutor, simulated_sha256
 from cloudai_launcher.setup_flow import SetupRequest, run_setup
 
 MODEL = get_model("qwen2.5-coder-7b-q4_k_m")

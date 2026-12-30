@@ -11,7 +11,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .compatibility import MachineSpec, check as compat_check
+from .compatibility import MachineSpec
+from .compatibility import check as compat_check
 from .cost import estimate as cost_estimate
 from .doctor import run_doctor
 from .models_registry import get_model, list_models, resolve_custom

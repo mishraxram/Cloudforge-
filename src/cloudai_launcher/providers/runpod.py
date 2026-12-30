@@ -23,10 +23,19 @@ import urllib.request
 
 from ..credentials import get_secret
 from ..errors import NotAuthenticated, ProviderError
-from .base import (PROVENANCE_ESTIMATED, PROVENANCE_PROVIDER,
-                   PROVENANCE_UNKNOWN, CloudProvider, Instance, InstanceSpec,
-                   Offer, ProviderInfo, StorageVolume,
-                   call_with_bounded_retries, finite_price_or_zero)
+from .base import (
+    PROVENANCE_ESTIMATED,
+    PROVENANCE_PROVIDER,
+    PROVENANCE_UNKNOWN,
+    CloudProvider,
+    Instance,
+    InstanceSpec,
+    Offer,
+    ProviderInfo,
+    StorageVolume,
+    call_with_bounded_retries,
+    finite_price_or_zero,
+)
 
 API_BASE = "https://api.runpod.io/v2"
 DEFAULT_IMAGE = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404"
@@ -198,9 +207,9 @@ class RunPodProvider(CloudProvider):
         re-fetched from the catalog immediately before create; a vanished
         type or a price increase beyond tolerance stops the create.
         """
-        estimate = self.guard_paid(spec, confirm_paid, budget_cap_usd,
-                                   hours_per_day=hours_per_day,
-                                   allow_uncapped=allow_uncapped)
+        self.guard_paid(spec, confirm_paid, budget_cap_usd,
+                        hours_per_day=hours_per_day,
+                        allow_uncapped=allow_uncapped)
         self.check_quote_fresh(spec)
         gpu_id = spec.offer_id or spec.gpu_name
         if not gpu_id:

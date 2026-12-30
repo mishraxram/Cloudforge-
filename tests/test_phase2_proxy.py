@@ -248,8 +248,8 @@ def test_proxy_sse_streaming_delivers_all_chunks(mock_upstream):
             if b"[DONE]" in line:
                 break  # OpenAI-shaped SSE terminator; don't depend on EOF
         conn.close()
-        assert any(l.startswith(b"data:") for l in lines)
-        assert any(b"[DONE]" in l for l in lines), lines
+        assert any(line.startswith(b"data:") for line in lines)
+        assert any(b"[DONE]" in line for line in lines), lines
     finally:
         _stop(proxy)
 

@@ -14,11 +14,11 @@ import sys
 import time
 
 import pytest
+from ssh_harness import LocalSshd, available, free_port, sshd_env  # noqa: F401
 
 from cloudai_launcher.credentials import redact
 from cloudai_launcher.remote import SSHExecutor
 from cloudai_launcher.tunnel import build_tunnel_command
-from ssh_harness import LocalSshd, available, free_port, sshd_env  # noqa: F401
 
 _OK, _REASON = available()
 pytestmark = pytest.mark.skipif(not _OK, reason=f"real-SSH harness unavailable: {_REASON}")

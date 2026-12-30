@@ -13,9 +13,16 @@ import uuid
 from pathlib import Path
 
 from ..errors import ProviderError
-from .base import (PROVENANCE_ESTIMATED, STORAGE_PURPOSES, CloudProvider,
-                   Instance, InstanceSpec, Offer, ProviderInfo,
-                   StorageVolume)
+from .base import (
+    PROVENANCE_ESTIMATED,
+    STORAGE_PURPOSES,
+    CloudProvider,
+    Instance,
+    InstanceSpec,
+    Offer,
+    ProviderInfo,
+    StorageVolume,
+)
 
 MOCK_OFFERS = [
     # (gpu, vram, cpu, ram, illustrative $/hr)

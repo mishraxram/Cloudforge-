@@ -25,12 +25,10 @@ from pathlib import Path
 
 from .config import AppConfig, save_config
 from .engines.adapters import get_engine
-from .engines.lifecycle import (engine_health, install_engine,
-                                restart_engine, start_engine)
+from .engines.lifecycle import engine_health, install_engine, restart_engine, start_engine
 from .health import serving_report
+from .model_service import download_model, validate_resources, verify_model
 from .models_registry import get_model, resolve_custom
-from .model_service import (download_model, validate_resources,
-                            verify_model)
 from .providers.base import InstanceSpec
 from .providers.mock import MockProvider
 from .remote import SimulatedRemote, simulated_sha256

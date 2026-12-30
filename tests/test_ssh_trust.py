@@ -16,13 +16,17 @@ import sys
 from pathlib import Path
 
 import pytest
+from ssh_harness import _fingerprint, available, sshd_env  # noqa: F401
 
 from cloudai_launcher.remote import SSHExecutor
 from cloudai_launcher.tunnel import (
-    TunnelsError, host_trust_status, is_host_pinned, is_host_verified,
-    scan_and_fingerprint, trust_host,
+    TunnelsError,
+    host_trust_status,
+    is_host_pinned,
+    is_host_verified,
+    scan_and_fingerprint,
+    trust_host,
 )
-from ssh_harness import _fingerprint, available, sshd_env  # noqa: F401
 
 _OK, _REASON = available()
 pytestmark = pytest.mark.skipif(
@@ -164,7 +168,7 @@ def test_cli_ssh_fingerprint_trust_status_flow(sshd_env, tmp_path):
 
 
 def test_typer_ssh_status_unknown(tmp_path):
-    typer = pytest.importorskip("typer")
+    pytest.importorskip("typer")
     from typer.testing import CliRunner
 
     from cloudai_launcher.cloudforge_cli import build_app
